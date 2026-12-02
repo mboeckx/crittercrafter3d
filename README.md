@@ -17,7 +17,7 @@ Requires Unity **2021.3 LTS or newer**. It works with the Built-in pipeline, URP
 * **Package Manager → + → Add package from git URL…** and enter the repository URL (for example `https://github.com/mboeckx/crittercrafter3d.git`), **or**
 * copy the repository into your project's `Packages/` folder.
 
-Then open **Window → Critter Crafter** (Ctrl/Cmd+Shift+K) and click **Sample** or **New**. Work in an empty scene: the creature is shown at the world origin. The preview object is never saved into your scene.
+Then open **Window → Critter Crafter** (Ctrl/Cmd+Shift+K) and click **new critter** or **open blobby**. Work in an empty scene: the creature is shown at the world origin. The preview object is never saved into your scene.
 
 ## Workflow
 
@@ -31,6 +31,14 @@ Then open **Window → Critter Crafter** (Ctrl/Cmd+Shift+K) and click **Sample**
 | **Export** | Creates a prefab with a SkinnedMeshRenderer, a PNG texture, a material, one AnimationClip per clip, an Animator Controller and a `CritterEyeBlink` component. It can also export a static OBJ+PNG and, if Unity's *FBX Exporter* package is installed, a rigged, animated FBX. |
 
 Every change supports Undo.
+
+## The look
+
+The window doesn't use Unity's stock toolbars and help boxes. It has warm neutral colours with one terracotta accent, the six steps as numbered lowercase tabs on a hairline, section labels followed by a thin rule, and flat buttons with a darker bottom edge, like keys. Library tiles show icons drawn from the shapes' real definitions in a flat, three-tone cut-paper style. Parts are listed with their colour swatch and a short tag (*clay*, *hard*, *cut*, *keep*). No emoji or stock icons are used. Both the light and dark editor skins are supported.
+
+![Build tab (mockup)](Documentation~/images/ui-build-tab-mockup.png)
+
+*A mockup drawn with the same colours and the real generated icons, not a screenshot from Unity.*
 
 ## How it works (for the curious)
 
@@ -63,6 +71,9 @@ dotnet build "Tools~/CompileCheck" -p:UnityLib=<folder containing UnityEngine.dl
 
 # run the headless core tests (writes critter.obj / .ppm / critter_posed.obj to the output folder)
 dotnet run -c Release --project "Tools~/CoreTests" -p:UnityLib=<folder> -- <output folder>
+
+# write a contact sheet of all library icons (icons.ppm), dark and light skin
+dotnet run -c Release --project "Tools~/CoreTests" -p:UnityLib=<folder> -- <output folder> icons
 
 # render an OBJ + texture to a PNG contact sheet (numpy + Pillow)
 python3 "Tools~/render_obj.py" critter.obj critter.ppm render.png

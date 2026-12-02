@@ -102,7 +102,7 @@ namespace CritterCrafter.EditorTools
         {
             EnsureAnimState();
             if (M.bones.Count <= 1)
-                EditorGUILayout.HelpBox("Only the root bone exists. Add a spine / limbs in the Skeleton tab to animate more than the whole body.", MessageType.Info);
+                CritterStyles.Attention("Only the root bone exists yet. Add a spine or limbs in step 3 to animate more than the whole body.");
 
             // ---- clips
             Header("Clip");
@@ -110,8 +110,8 @@ namespace CritterCrafter.EditorTools
             {
                 int ci = EditorGUILayout.Popup(_clipIndex, M.clips.Select(c => c.name).ToArray());
                 if (ci != _clipIndex) { _clipIndex = ci; _time = 0; SamplePose(); ApplyCurrentPose(); }
-                if (GUILayout.Button("New", GUILayout.Width(45))) { RecordUndo("New clip"); M.clips.Add(new CritterClip { name = "Clip " + (M.clips.Count + 1) }); _clipIndex = M.clips.Count - 1; _time = 0; SamplePose(); DataChanged(); }
-                if (GUILayout.Button("Copy", GUILayout.Width(45)))
+                if (GUILayout.Button("new", GUILayout.Width(45))) { RecordUndo("New clip"); M.clips.Add(new CritterClip { name = "Clip " + (M.clips.Count + 1) }); _clipIndex = M.clips.Count - 1; _time = 0; SamplePose(); DataChanged(); }
+                if (GUILayout.Button("copy", GUILayout.Width(45)))
                 {
                     RecordUndo("Duplicate clip");
                     var src = Clip;
@@ -119,7 +119,7 @@ namespace CritterCrafter.EditorTools
                     M.clips.Add(clone); _clipIndex = M.clips.Count - 1; DataChanged();
                 }
                 using (new EditorGUI.DisabledScope(M.clips.Count <= 1))
-                    if (GUILayout.Button("Delete", GUILayout.Width(55)) && EditorUtility.DisplayDialog("Critter Crafter", $"Delete clip '{Clip.name}'?", "Delete", "Cancel"))
+                    if (GUILayout.Button("delete", GUILayout.Width(55)) && EditorUtility.DisplayDialog("Critter Crafter", $"Delete clip '{Clip.name}'?", "Delete", "Cancel"))
                     { RecordUndo("Delete clip"); M.clips.RemoveAt(_clipIndex); _clipIndex = 0; SamplePose(); DataChanged(); }
             }
             var clip = Clip;
@@ -134,10 +134,10 @@ namespace CritterCrafter.EditorTools
             DrawTimeline(clip);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("|◀", GUILayout.Width(32))) { _time = 0; SamplePose(); ApplyCurrentPose(); }
-                if (GUILayout.Button("◀ key", GUILayout.Width(55))) JumpKey(-1);
-                if (GUILayout.Button(_playing ? "❚❚ Pause" : "▶ Play", GUILayout.Width(70))) { _playing = !_playing; _lastTick = EditorApplication.timeSinceStartup; if (!_playing) SamplePose(); }
-                if (GUILayout.Button("key ▶", GUILayout.Width(55))) JumpKey(1);
+                if (GUILayout.Button("start", GUILayout.Width(44))) { _time = 0; SamplePose(); ApplyCurrentPose(); }
+                if (GUILayout.Button("prev key", GUILayout.Width(62))) JumpKey(-1);
+                if (GUILayout.Button(_playing ? "pause" : "play", _playing ? CritterStyles.Button : CritterStyles.Primary, GUILayout.Width(56))) { _playing = !_playing; _lastTick = EditorApplication.timeSinceStartup; if (!_playing) SamplePose(); }
+                if (GUILayout.Button("next key", GUILayout.Width(62))) JumpKey(1);
                 GUILayout.FlexibleSpace();
                 float t = EditorGUILayout.FloatField(_time, GUILayout.Width(50));
                 if (!Mathf.Approximately(t, _time)) { _time = Mathf.Clamp(t, 0, clip.length); SamplePose(); ApplyCurrentPose(); }
@@ -146,24 +146,22 @@ namespace CritterCrafter.EditorTools
             var existing = KeyAt(clip, _time);
             using (new EditorGUILayout.HorizontalScope())
             {
-                var c = GUI.backgroundColor;
-                GUI.backgroundColor = _poseDirty ? new Color(1f, 0.45f, 0.45f) : c;
-                if (GUILayout.Button(new GUIContent(existing != null ? "● Update keyframe" : "● Set keyframe", "Stores the current pose of all bones at this time"), GUILayout.Height(26))) SetKey(clip);
-                GUI.backgroundColor = c;
+                if (GUILayout.Button(new GUIContent(existing != null ? "update keyframe" : "set keyframe", "Stores the current pose of all bones at this time"),
+                        CritterStyles.Primary, GUILayout.Height(26))) SetKey(clip);
                 using (new EditorGUI.DisabledScope(existing == null))
-                    if (GUILayout.Button("Delete keyframe", GUILayout.Height(26))) { RecordUndo("Delete key"); clip.keys.Remove(existing); DataChanged(); SamplePose(); ApplyCurrentPose(); }
+                    if (GUILayout.Button("delete keyframe", GUILayout.Height(26))) { RecordUndo("Delete key"); clip.keys.Remove(existing); DataChanged(); SamplePose(); ApplyCurrentPose(); }
             }
             _autoKey = EditorGUILayout.ToggleLeft("Auto-key (every pose change is recorded immediately)", _autoKey);
-            if (_poseDirty && !_autoKey) EditorGUILayout.HelpBox("The pose has changes that are not keyed yet.", MessageType.Warning);
+            if (_poseDirty && !_autoKey) CritterStyles.Attention("This pose has changes that are not keyed yet.");
 
             if (clip.keys.Count > 0)
             {
-                EditorGUILayout.LabelField("Keyframes", EditorStyles.miniBoldLabel);
+                Header("Keyframes");
                 foreach (var k in clip.keys.OrderBy(k => k.time).ToList())
                 {
                     using (new EditorGUILayout.HorizontalScope())
                     {
-                        if (GUILayout.Button("Go", EditorStyles.miniButton, GUILayout.Width(30))) { _time = k.time; SamplePose(); ApplyCurrentPose(); }
+                        if (GUILayout.Button("go", GUILayout.Width(32))) { _time = k.time; SamplePose(); ApplyCurrentPose(); }
                         float nt = EditorGUILayout.DelayedFloatField("time", k.time);
                         if (!Mathf.Approximately(nt, k.time)) { RecordUndo("Move key"); k.time = Mathf.Clamp(nt, 0, clip.length); DataChanged(); SamplePose(); ApplyCurrentPose(); }
                     }
@@ -176,10 +174,10 @@ namespace CritterCrafter.EditorTools
             if (bone != null) DrawBonePoseInspector(bone);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Copy pose")) _clipboard = _anim.Values.Select(p => p.Clone()).ToList();
+                if (GUILayout.Button("copy pose")) _clipboard = _anim.Values.Select(p => p.Clone()).ToList();
                 using (new EditorGUI.DisabledScope(_clipboard == null))
-                    if (GUILayout.Button("Paste pose")) { foreach (var p in _clipboard) _anim[p.boneId] = p.Clone(); PoseEdited(); }
-                if (GUILayout.Button("Reset pose")) { foreach (var b in M.bones) _anim[b.id] = new BonePose { boneId = b.id }; PoseEdited(); }
+                    if (GUILayout.Button("paste pose")) { foreach (var p in _clipboard) _anim[p.boneId] = p.Clone(); PoseEdited(); }
+                if (GUILayout.Button("reset pose")) { foreach (var b in M.bones) _anim[b.id] = new BonePose { boneId = b.id }; PoseEdited(); }
             }
 
             // ---- blink
@@ -212,24 +210,24 @@ namespace CritterCrafter.EditorTools
             var r = GUILayoutUtility.GetRect(10, 34, GUILayout.ExpandWidth(true));
             if (Event.current.type == EventType.Repaint)
             {
-                EditorGUI.DrawRect(r, new Color(0.17f, 0.17f, 0.17f));
+                EditorGUI.DrawRect(r, CritterStyles.Tile);
                 int ticks = Mathf.Clamp(Mathf.RoundToInt(clip.length * 10), 1, 200);
                 for (int i = 0; i <= ticks; i++)
                 {
                     float x = r.x + r.width * i / ticks;
                     bool major = i % 10 == 0;
-                    EditorGUI.DrawRect(new Rect(x, r.y + (major ? 0 : r.height * 0.6f), 1, major ? r.height : r.height * 0.4f), new Color(1, 1, 1, major ? 0.35f : 0.15f));
+                    EditorGUI.DrawRect(new Rect(x, r.y + (major ? 0 : r.height * 0.6f), 1, major ? r.height : r.height * 0.4f), major ? CritterStyles.Muted : CritterStyles.Rule);
                 }
                 foreach (var k in clip.keys)
                 {
                     float x = r.x + r.width * (k.time / Mathf.Max(clip.length, 1e-3f));
                     var kr = new Rect(x - 5, r.y + r.height * 0.5f - 5, 10, 10);
                     GUIUtility.RotateAroundPivot(45, kr.center);
-                    EditorGUI.DrawRect(kr, new Color(1f, 0.8f, 0.2f));
+                    EditorGUI.DrawRect(kr, CritterStyles.Clay);
                     GUI.matrix = Matrix4x4.identity;
                 }
                 float cx = r.x + r.width * (_time / Mathf.Max(clip.length, 1e-3f));
-                EditorGUI.DrawRect(new Rect(cx - 1, r.y, 2, r.height), new Color(1f, 0.3f, 0.3f));
+                EditorGUI.DrawRect(new Rect(cx - 1, r.y, 2, r.height), CritterStyles.Ink);
             }
             var e = Event.current;
             if ((e.type == EventType.MouseDown || e.type == EventType.MouseDrag) && r.Contains(e.mousePosition))
@@ -293,7 +291,7 @@ namespace CritterCrafter.EditorTools
             }
             _stretchAxis = (Axis)EditorGUILayout.EnumPopup(new GUIContent("Squash/stretch axis", "Usually the direction the bone points"), _stretchAxis);
             int ax = (int)_stretchAxis;
-            float stretch = EditorGUILayout.Slider(new GUIContent("Squash ↔ Stretch", "Volume preserving"), p.scale[ax], 0.3f, 2.5f);
+            float stretch = EditorGUILayout.Slider(new GUIContent("Squash / stretch", "Volume preserving: below 1 squashes, above 1 stretches"), p.scale[ax], 0.3f, 2.5f);
             var scale = EditorGUILayout.Vector3Field("Scale (free)", p.scale);
             if (!Mathf.Approximately(stretch, p.scale[ax]))
             {

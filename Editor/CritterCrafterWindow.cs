@@ -13,7 +13,7 @@ namespace CritterCrafter.EditorTools
     public partial class CritterCrafterWindow : EditorWindow
     {
         enum Tab { Build, Sculpt, Skeleton, Animate, Paint, Export }
-        static readonly string[] TabNames = { "Build", "Sculpt", "Skeleton", "Animate", "Paint", "Export" };
+        static readonly string[] TabNames = { "build", "sculpt", "skeleton", "animate", "paint", "export" };
 
         [SerializeField] CritterAsset asset;
         [SerializeField] Tab tab;
@@ -57,6 +57,7 @@ namespace CritterCrafter.EditorTools
 
         void OnEnable()
         {
+            wantsMouseMove = true;
             _preview = new CritterPreview();
             _preview.Rebuilt += OnPreviewRebuilt;
             SceneView.duringSceneGui += OnSceneGUI;
@@ -139,35 +140,77 @@ namespace CritterCrafter.EditorTools
 
         void OnGUI()
         {
-            DrawAssetBar();
-            if (asset == null)
-            {
-                EditorGUILayout.HelpBox("Create a new critter or open an existing Critter asset to start.\n\n" +
-                    "Tip: work in an empty scene; the creature is shown at the world origin.", MessageType.Info);
-                return;
-            }
+            // Plain IMGUI buttons pick up the tool's flat "key" look while this window draws.
+            var oldButton = GUI.skin.button;
+            GUI.skin.button = CritterStyles.Button;
+            try { DrawWindow(); }
+            finally { GUI.skin.button = oldButton; }
+        }
 
-            var newTab = (Tab)GUILayout.Toolbar((int)tab, TabNames, GUILayout.Height(24));
+        void DrawWindow()
+        {
+            if (Event.current.type == EventType.Repaint)
+                EditorGUI.DrawRect(new Rect(0, 0, position.width, position.height), CritterStyles.Paper);
+
+            bool busy = _preview != null && _preview.Busy;
+            CritterStyles.Masthead(asset != null ? asset.name : null, _preview?.Status ?? "", busy);
+            if (busy) Repaint(); // keeps the status dot pulsing
+
+            if (asset == null) { DrawWelcome(); return; }
+
+            var newTab = (Tab)CritterStyles.Steps((int)tab, TabNames);
             if (newTab != tab) { OnLeaveTab(tab); tab = newTab; OnEnterTab(tab); SceneView.RepaintAll(); }
 
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.helpBox))
-            {
-                GUILayout.Label(_preview != null && _preview.Busy ? "⏳ " + _preview.Status : _preview?.Status ?? "", EditorStyles.miniLabel);
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("Frame", EditorStyles.miniButton, GUILayout.Width(50))) FrameCreatureSoon();
-            }
-
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
-            switch (tab)
+            using (new EditorGUILayout.VerticalScope(new GUIStyle { padding = new RectOffset(10, 10, 2, 12) }))
             {
-                case Tab.Build: DrawBuildTab(); break;
-                case Tab.Sculpt: DrawSculptTab(); break;
-                case Tab.Skeleton: DrawSkeletonTab(); break;
-                case Tab.Animate: DrawAnimateTab(); break;
-                case Tab.Paint: DrawPaintTab(); break;
-                case Tab.Export: DrawExportTab(); break;
+                switch (tab)
+                {
+                    case Tab.Build: DrawBuildTab(); break;
+                    case Tab.Sculpt: DrawSculptTab(); break;
+                    case Tab.Skeleton: DrawSkeletonTab(); break;
+                    case Tab.Animate: DrawAnimateTab(); break;
+                    case Tab.Paint: DrawPaintTab(); break;
+                    case Tab.Export: DrawExportTab(); break;
+                }
             }
             EditorGUILayout.EndScrollView();
+            DrawFooter();
+        }
+
+        void DrawWelcome()
+        {
+            using (new EditorGUILayout.VerticalScope(new GUIStyle { padding = new RectOffset(14, 14, 16, 12) }))
+            {
+                CritterStyles.Section("start");
+                CritterStyles.Note("Make a new critter from a single egg-shaped body, or start from Blobby, a small finished example " +
+                                   "with a skeleton, paint and an idle animation.");
+                GUILayout.Space(6);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (CritterStyles.PrimaryBtn("new critter", GUILayout.Height(26))) CreateNewAsset(false);
+                    if (CritterStyles.Btn("open blobby", GUILayout.Height(26))) CreateNewAsset(true);
+                }
+                CritterStyles.Section("or open one");
+                var a = (CritterAsset)EditorGUILayout.ObjectField(asset, typeof(CritterAsset), false);
+                if (a != asset) SetAsset(a);
+                GUILayout.Space(8);
+                CritterStyles.Note("Work in an empty scene: the creature appears at the world origin.");
+            }
+        }
+
+        void DrawFooter()
+        {
+            var r = GUILayoutUtility.GetRect(10, 24, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint) EditorGUI.DrawRect(new Rect(r.x, r.y, r.width, 1), CritterStyles.Rule);
+            var inner = new Rect(r.x + 8, r.y + 3, r.width - 16, r.height - 5);
+            float bw = 52f;
+            var field = new Rect(inner.x, inner.y + 1, inner.width - bw * 3 - 8, inner.height - 2);
+            var a = (CritterAsset)EditorGUI.ObjectField(field, asset, typeof(CritterAsset), false);
+            if (a != asset) SetAsset(a);
+            if (GUI.Button(new Rect(inner.xMax - bw * 3, inner.y, bw - 2, inner.height), "frame", CritterStyles.Button)) FrameCreatureSoon();
+            if (GUI.Button(new Rect(inner.xMax - bw * 2, inner.y, bw - 2, inner.height), "new", CritterStyles.Button)) CreateNewAsset(false);
+            if (GUI.Button(new Rect(inner.xMax - bw, inner.y, bw - 2, inner.height), "blobby", CritterStyles.Button)) CreateNewAsset(true);
         }
 
         void OnEnterTab(Tab t)
@@ -179,17 +222,6 @@ namespace CritterCrafter.EditorTools
         void OnLeaveTab(Tab t)
         {
             if (t == Tab.Animate) { _playing = false; _preview?.ApplyPose(null, null); _previewPosed = false; }
-        }
-
-        void DrawAssetBar()
-        {
-            using (new EditorGUILayout.HorizontalScope(EditorStyles.toolbar))
-            {
-                var a = (CritterAsset)EditorGUILayout.ObjectField(asset, typeof(CritterAsset), false, GUILayout.MinWidth(120));
-                if (a != asset) SetAsset(a);
-                if (GUILayout.Button("New", EditorStyles.toolbarButton, GUILayout.Width(40))) CreateNewAsset(false);
-                if (GUILayout.Button("Sample", EditorStyles.toolbarButton, GUILayout.Width(55))) CreateNewAsset(true);
-            }
         }
 
         void CreateNewAsset(bool sample)
@@ -309,8 +341,14 @@ namespace CritterCrafter.EditorTools
             public Row(bool selected)
             {
                 var r = EditorGUILayout.BeginHorizontal();
-                if (selected && Event.current.type == EventType.Repaint)
-                    EditorGUI.DrawRect(r, EditorGUIUtility.isProSkin ? new Color(0.17f, 0.36f, 0.53f) : new Color(0.55f, 0.72f, 0.95f));
+                if (Event.current.type != EventType.Repaint) return;
+                if (selected)
+                {
+                    EditorGUI.DrawRect(r, CritterStyles.ClaySoft);
+                    EditorGUI.DrawRect(new Rect(r.x, r.y, 2, r.height), CritterStyles.Clay);
+                }
+                else if (r.Contains(Event.current.mousePosition))
+                    EditorGUI.DrawRect(r, new Color(CritterStyles.Rule.r, CritterStyles.Rule.g, CritterStyles.Rule.b, 0.5f));
             }
             public void Dispose() => EditorGUILayout.EndHorizontal();
         }
@@ -323,11 +361,8 @@ namespace CritterCrafter.EditorTools
             Repaint();
         }
 
-        static void Header(string text)
-        {
-            EditorGUILayout.Space(6);
-            EditorGUILayout.LabelField(text, EditorStyles.boldLabel);
-        }
+        static void Header(string text) => CritterStyles.Section(text);
+        static int Choice(int current, params string[] options) => CritterStyles.Choice(current, options);
 
         bool RaycastCreature(Vector2 mousePos, out MeshHit hit)
         {

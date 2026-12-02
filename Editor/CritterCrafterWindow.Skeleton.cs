@@ -17,33 +17,43 @@ namespace CritterCrafter.EditorTools
         {
             M.EnsureRootBone();
             Header("Skeleton");
-            EditorGUILayout.LabelField("Bones drive the animation. Parts can follow a bone rigidly (hinged objects), or bend smoothly " +
-                "with the nearest bones (spines, tails, tentacles). Click bone spheres in the Scene view to select them.", EditorStyles.wordWrappedMiniLabel);
+            CritterStyles.Note("Bones drive the animation. A part either follows one bone rigidly (jaws, shells, claws) or bends " +
+                "smoothly with the bones near it (spines, tails, tentacles). Click the bone dots in the Scene view to pick one.");
             symmetry = EditorGUILayout.ToggleLeft("Symmetry (mirror edits to linked .L/.R bones)", symmetry);
 
             foreach (var (b, depth) in BoneTree())
             {
-                using (new Row(selBone == b.id))
+                var r = CritterStyles.RowRect(selBone == b.id);
+                float x = r.x + 6 + depth * 14;
+                if (Event.current.type == EventType.Repaint && depth > 0)
                 {
-                    GUILayout.Space(depth * 14);
-                    string jointLabel = b.joint == JointType.Hinge ? $" (hinge {b.hingeAxis})" : "";
-                    if (GUILayout.Button($"🦴 {b.name}{jointLabel}" + (b.mirrorPartnerId >= 0 ? " ⇆" : ""), EditorStyles.label)) { selBone = b.id; SceneView.RepaintAll(); }
+                    // tree lines: a short elbow from the parent's column into this bone
+                    float px = x - 9;
+                    EditorGUI.DrawRect(new Rect(px, r.y - 2, 1, r.height * 0.5f + 2), CritterStyles.Rule);
+                    EditorGUI.DrawRect(new Rect(px, r.y + r.height * 0.5f, 7, 1), CritterStyles.Rule);
                 }
+                if (Event.current.type == EventType.Repaint)
+                    EditorGUI.DrawRect(new Rect(x, r.y + r.height * 0.5f - 2, 4, 4), selBone == b.id ? CritterStyles.Clay : CritterStyles.Muted);
+                GUI.Label(new Rect(x + 8, r.y, r.width - (x - r.x) - 70, r.height), b.name, CritterStyles.RowLabel);
+                string tag = (b.joint == JointType.Hinge ? "hinge " + b.hingeAxis.ToString().ToLowerInvariant() : "ball") + (b.mirrorPartnerId >= 0 ? ", paired" : "");
+                GUI.Label(new Rect(r.xMax - 92, r.y, 88, r.height), tag, CritterStyles.Tag);
+                if (Event.current.type == EventType.MouseDown && Event.current.button == 0 && r.Contains(Event.current.mousePosition))
+                { selBone = b.id; Event.current.Use(); SceneView.RepaintAll(); }
             }
 
             Header("Add bones");
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Child bone")) AddBoneChain(1, 0.15f);
-                if (GUILayout.Button("Mirror selected (with children)")) MirrorBoneBranch();
+                if (GUILayout.Button("child bone")) AddBoneChain(1, 0.15f);
+                if (GUILayout.Button("mirror selected (with children)")) MirrorBoneBranch();
             }
             _chainCount = EditorGUILayout.IntSlider("Chain bones", _chainCount, 2, 16);
             _chainLength = EditorGUILayout.Slider("Chain length", _chainLength, 0.05f, 3f);
             _chainDirection = EditorGUILayout.Vector3Field("Chain direction", _chainDirection);
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Add chain (spine / tail / limb)")) AddBoneChain(_chainCount, _chainLength);
-                if (GUILayout.Button("Fit chain to selected spline"))
+                if (GUILayout.Button("add chain (spine / tail / limb)")) AddBoneChain(_chainCount, _chainLength);
+                if (GUILayout.Button("fit chain to selected spline"))
                     FitChainToSpline();
             }
 
@@ -95,11 +105,11 @@ namespace CritterCrafter.EditorTools
             using (new EditorGUILayout.HorizontalScope())
             {
                 using (new EditorGUI.DisabledScope(bone.parentId < 0))
-                    if (GUILayout.Button("Delete bone")) DeleteBone(bone);
+                    if (GUILayout.Button("delete bone")) DeleteBone(bone);
             }
 
             Header("Parts that follow this bone rigidly");
-            EditorGUILayout.LabelField("Unticked parts bend smoothly with nearby bones. Tick hard parts like hats, shells, claws, jaws.", EditorStyles.wordWrappedMiniLabel);
+            CritterStyles.Note("Unticked parts bend smoothly with nearby bones. Tick hard parts such as hats, shells, claws and jaws.");
             foreach (var s in M.shapes.Where(x => x.IsAdditive))
             {
                 bool on = s.boneId == bone.id;
@@ -117,7 +127,7 @@ namespace CritterCrafter.EditorTools
             foreach (var e in M.eyes)
             {
                 bool on = e.boneId == bone.id;
-                bool n = EditorGUILayout.ToggleLeft("👁 " + e.name, on);
+                bool n = EditorGUILayout.ToggleLeft(e.name + "  (eye)", on);
                 if (n != on) { RecordUndo("Bind eye"); e.boneId = n ? bone.id : -1; Changed(); }
             }
         }
@@ -262,7 +272,7 @@ namespace CritterCrafter.EditorTools
             {
                 var p = positionOf(b);
                 var parent = M.FindBone(b.parentId);
-                Handles.color = b.id == selBone ? Color.yellow : new Color(0.9f, 0.9f, 1f, 0.9f);
+                Handles.color = b.id == selBone ? CritterStyles.Clay : new Color(0.96f, 0.92f, 0.86f, 0.9f);
                 if (parent != null && Event.current.type == EventType.Repaint)
                     Handles.DrawAAPolyLine(4f, positionOf(parent), p);
                 float size = HandleUtility.GetHandleSize(p) * 0.07f;

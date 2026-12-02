@@ -19,6 +19,7 @@ static class Program
     {
         string outDir = args.Length > 0 ? args[0] : "out";
         Directory.CreateDirectory(outDir);
+        if (args.Length > 1 && args[1] == "icons") { WriteIconSheet(Path.Combine(outDir, "icons.ppm")); return 0; }
 
         Console.WriteLine("Math");
         var e = new Vector3(30, 40, 50);
@@ -163,6 +164,48 @@ static class Program
 
         Console.WriteLine(_fail == 0 ? "ALL PASSED" : $"{_fail} FAILED");
         return _fail == 0 ? 0 : 1;
+    }
+
+    // Contact sheet of every library icon on the dark-skin tile colour (top) and light-skin tile colour (bottom).
+    static void WriteIconSheet(string path)
+    {
+        const int size = 96, pad = 8, cols = 12;
+        var entries = ShapeLibrary.Entries.ToList();
+        int n = entries.Count + 6, rows = (n + cols - 1) / cols;
+        int w = cols * (size + pad) + pad, h = 2 * (rows * (size + pad) + pad);
+        var img = new Color[w * h];
+        for (int half = 0; half < 2; half++)
+        {
+            var bg = half == 0 ? new Color(42 / 255f, 39 / 255f, 36 / 255f) : new Color(238 / 255f, 233 / 255f, 225 / 255f);
+            var tile = half == 0 ? new Color(52 / 255f, 48 / 255f, 44 / 255f) : new Color(228 / 255f, 221 / 255f, 210 / 255f);
+            var ink = half == 0 ? new Color(24 / 255f, 21 / 255f, 19 / 255f) : new Color(58 / 255f, 42 / 255f, 32 / 255f);
+            int oy = half * h / 2;
+            for (int y = 0; y < h / 2; y++) for (int x = 0; x < w; x++) img[x + (y + oy) * w] = bg;
+            for (int i = 0; i < n; i++)
+            {
+                Color[] px;
+                if (i < entries.Count)
+                {
+                    var m = new CritterModel(); var s = entries[i].create(m); s.position = Vector3.zero; s.rotation = Vector3.zero;
+                    if (s.blend != BlendMode.HardUnion) s.blend = BlendMode.SmoothUnion;
+                    m.shapes.Add(s);
+                    px = CritterCrafter.EditorTools.IconRaster.Shape(new SdfScene(m), entries[i].category == "Advanced", ink, size);
+                }
+                else px = CritterCrafter.EditorTools.IconRaster.Eye((EyeStyle)(i - entries.Count), ink, size);
+                int cx = pad + (i % cols) * (size + pad), cy = oy + pad + (i / cols) * (size + pad);
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        var c = px[x + (size - 1 - y) * size];
+                        img[cx + x + (cy + y) * w] = Color.Lerp(tile, c, c.a);
+                    }
+            }
+        }
+        using var f = File.Create(path);
+        f.Write(System.Text.Encoding.ASCII.GetBytes($"P6\n{w} {h}\n255\n"));
+        var buf = new byte[w * h * 3];
+        for (int i = 0; i < img.Length; i++) { buf[i * 3] = (byte)(img[i].r * 255); buf[i * 3 + 1] = (byte)(img[i].g * 255); buf[i * 3 + 2] = (byte)(img[i].b * 255); }
+        f.Write(buf);
     }
 
     static void WritePpm(string path, PaintCanvas c)

@@ -16,10 +16,10 @@ namespace CritterCrafter.EditorTools
         void DrawSculptTab()
         {
             Header("Sculpt (liquify)");
-            EditorGUILayout.LabelField("Grab: drag the surface around like Photoshop's liquify. Inflate / Deflate: paint to push the surface out or in.\n" +
-                "[ and ] change the brush size. Strokes are stored, so you can still move the shapes afterwards.", EditorStyles.wordWrappedMiniLabel);
+            CritterStyles.Note("Grab drags the surface around, like liquify. Inflate and deflate push it out or in as you paint. " +
+                "[ and ] change the brush size.");
             symmetry = EditorGUILayout.ToggleLeft("Symmetry (mirror strokes across X)", symmetry);
-            _sculptMode = (SculptMode)GUILayout.Toolbar((int)_sculptMode, new[] { "Grab", "Inflate", "Deflate" });
+            _sculptMode = (SculptMode)Choice((int)_sculptMode, "grab", "inflate", "deflate");
             _brushRadius = EditorGUILayout.Slider("Brush size", _brushRadius, 0.01f, 1f);
             if (_sculptMode != SculptMode.Grab) _sculptStrength = EditorGUILayout.Slider("Strength", _sculptStrength, 0.05f, 1f);
             EditorGUILayout.LabelField("Strokes", M.sculpt.Count.ToString());
@@ -27,14 +27,14 @@ namespace CritterCrafter.EditorTools
             {
                 using (new EditorGUI.DisabledScope(M.sculpt.Count == 0))
                 {
-                    if (GUILayout.Button("Undo (Ctrl+Z)")) Undo.PerformUndo();
-                    if (GUILayout.Button("Clear all sculpting") && EditorUtility.DisplayDialog("Critter Crafter", "Remove all sculpt strokes?", "Remove", "Cancel"))
+                    if (GUILayout.Button("undo")) Undo.PerformUndo();
+                    if (GUILayout.Button("clear all") && EditorUtility.DisplayDialog("Critter Crafter", "Remove all sculpt strokes?", "Remove", "Cancel"))
                     {
                         RecordUndo("Clear sculpt"); M.sculpt.Clear(); Changed();
                     }
                 }
             }
-            EditorGUILayout.HelpBox("Tip: sculpting works on the whole body. Skinning, painting and animation follow automatically.", MessageType.None);
+            CritterStyles.Note("Strokes are stored, so you can still move shapes afterwards. Skinning, paint and animation follow along.");
         }
 
         void SculptSceneGUI(SceneView sv)
@@ -52,7 +52,7 @@ namespace CritterCrafter.EditorTools
             bool hasHit = RaycastCreature(e.mousePosition, out var hit);
             if (e.type == EventType.Repaint && (hasHit || _strokeActive))
             {
-                var c = _sculptMode == SculptMode.Grab ? Color.cyan : _sculptMode == SculptMode.Inflate ? Color.green : new Color(1f, 0.5f, 0.2f);
+                var c = _sculptMode == SculptMode.Grab ? CritterStyles.Clay : _sculptMode == SculptMode.Inflate ? new Color(0.95f, 0.85f, 0.7f) : CritterStyles.Keep;
                 Handles.color = c;
                 var p = _strokeActive && _sculptMode == SculptMode.Grab ? _strokeLast : hit.point;
                 var n = hasHit ? hit.normal : -sv.camera.transform.forward;

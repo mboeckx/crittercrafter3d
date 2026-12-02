@@ -24,14 +24,14 @@ namespace CritterCrafter.EditorTools
                 EditorGUI.BeginChangeCheck();
                 var q = (MeshQuality)EditorGUILayout.EnumPopup("Mesh quality", M.quality);
                 if (EditorGUI.EndChangeCheck()) { RecordUndo("Quality"); M.quality = q; Changed(); }
-                symmetry = GUILayout.Toggle(symmetry, new GUIContent("Symmetry", "Edits are mirrored to linked left/right parts (X axis)"), EditorStyles.miniButton, GUILayout.Width(75));
+                symmetry = GUILayout.Toggle(symmetry, new GUIContent("symmetry", "Edits are mirrored to linked left/right parts (X axis)"), CritterStyles.Button, GUILayout.Width(80));
             }
             EditorGUI.BeginChangeCheck();
             float hard = EditorGUILayout.Slider(new GUIContent("Hard edge angle", "Edges sharper than this get crisp shading"), M.hardEdgeAngle, 10f, 180f);
             if (EditorGUI.EndChangeCheck()) { RecordUndo("Hard edge angle"); M.hardEdgeAngle = hard; Changed(Dragging); }
 
             if (_placing != null)
-                EditorGUILayout.HelpBox($"Click on the creature in the Scene view to place: {_placingLabel}\n(click empty space to place at the default spot, Esc to cancel)", MessageType.Warning);
+                CritterStyles.Attention($"Click the creature in the Scene view to place the {_placingLabel.ToLowerInvariant()}. Empty space puts it at the default spot; Esc cancels.");
 
             DrawLibrary();
             DrawPartsList();
@@ -43,43 +43,61 @@ namespace CritterCrafter.EditorTools
 
         void DrawLibrary()
         {
-            Header("Shape library");
-            _showBasic = EditorGUILayout.Foldout(_showBasic, "Basic shapes", true);
+            Header("Library");
+            _showBasic = Fold(_showBasic, "basic shapes");
             if (_showBasic) DrawEntryGrid(ShapeLibrary.Entries.Where(e => e.category == "Basic").ToList());
-            _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, "Advanced shapes", true);
+            _showAdvanced = Fold(_showAdvanced, "advanced shapes");
             if (_showAdvanced) DrawEntryGrid(ShapeLibrary.Entries.Where(e => e.category == "Advanced").ToList());
 
-            _showEyes = EditorGUILayout.Foldout(_showEyes, "Eyes", true);
+            _showEyes = Fold(_showEyes, "eyes");
             if (_showEyes)
             {
                 var styles = (EyeStyle[])Enum.GetValues(typeof(EyeStyle));
-                int perRow = Mathf.Max(1, (int)((position.width - 30) / 85));
-                for (int i = 0; i < styles.Length; i += perRow)
-                    using (new EditorGUILayout.HorizontalScope())
-                        for (int j = i; j < Math.Min(i + perRow, styles.Length); j++)
-                        {
-                            var st = styles[j];
-                            if (GUILayout.Button(st + " eye")) BeginPlacing(st + " eye", hit => PlaceEye(st, hit));
-                        }
+                CritterStyles.Grid(styles.Length, TileW, TileH, LibraryWidth, (r, i) =>
+                {
+                    var st = styles[i];
+                    string label = st + " eye";
+                    if (CritterStyles.TileButton(r, ShapeIcons.ForEye(st), st.ToString(), _placing != null && _placingLabel == label))
+                        TogglePlacing(label, hit => PlaceEye(st, hit));
+                });
             }
 
-            _showPrefabs = EditorGUILayout.Foldout(_showPrefabs, "My part prefabs", true);
+            _showPrefabs = Fold(_showPrefabs, "my part prefabs");
             if (_showPrefabs) DrawPrefabs();
 
-            _showImport = EditorGUILayout.Foldout(_showImport, "Import external mesh", true);
+            _showImport = Fold(_showImport, "import a mesh");
             if (_showImport) DrawImport();
+        }
+
+        const float TileW = 68f, TileH = 80f;
+        float LibraryWidth => position.width - 20f - 16f; // window padding and scrollbar
+
+        /// <summary>A plain lowercase disclosure line: "+ name" closed, "- name" open.</summary>
+        static bool Fold(bool open, string label)
+        {
+            var r = GUILayoutUtility.GetRect(10, 18, GUILayout.ExpandWidth(true));
+            GUI.Label(r, (open ? "-  " : "+  ") + label, CritterStyles.RowLabel);
+            EditorGUIUtility.AddCursorRect(r, MouseCursor.Link);
+            var e = Event.current;
+            if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition)) { e.Use(); return !open; }
+            return open;
         }
 
         void DrawEntryGrid(List<ShapeLibrary.Entry> entries)
         {
-            int perRow = Mathf.Max(1, (int)((position.width - 30) / 100));
-            for (int i = 0; i < entries.Count; i += perRow)
-                using (new EditorGUILayout.HorizontalScope())
-                    for (int j = i; j < Math.Min(i + perRow, entries.Count); j++)
-                    {
-                        var entry = entries[j];
-                        if (GUILayout.Button(entry.name)) BeginPlacing(entry.name, hit => PlaceShape(entry, hit));
-                    }
+            CritterStyles.Grid(entries.Count, TileW, TileH, LibraryWidth, (r, i) =>
+            {
+                var entry = entries[i];
+                if (CritterStyles.TileButton(r, ShapeIcons.For(entry), entry.name, _placing != null && _placingLabel == entry.name))
+                    TogglePlacing(entry.name, hit => PlaceShape(entry, hit));
+            });
+        }
+
+        /// <summary>Clicking an armed tile again disarms it.</summary>
+        void TogglePlacing(string label, Func<MeshHit?, bool> action)
+        {
+            if (_placing != null && _placingLabel == label) { _placing = null; SceneView.RepaintAll(); return; }
+            BeginPlacing(label, action);
         }
 
         void BeginPlacing(string label, Func<MeshHit?, bool> action)
@@ -187,7 +205,7 @@ namespace CritterCrafter.EditorTools
             using (new EditorGUILayout.HorizontalScope())
             {
                 GUILayout.Label($"{_prefabs.Count} found in project", EditorStyles.miniLabel);
-                if (GUILayout.Button("Refresh", EditorStyles.miniButton, GUILayout.Width(60))) RefreshPrefabs();
+                if (GUILayout.Button("refresh", GUILayout.Width(60))) RefreshPrefabs();
             }
             foreach (var p in _prefabs)
             {
@@ -199,16 +217,16 @@ namespace CritterCrafter.EditorTools
                         var prefab = p;
                         BeginPlacing(p.name, hit => InsertPrefab(prefab, hit));
                     }
-                    if (GUILayout.Button("Ping", EditorStyles.miniButton, GUILayout.Width(40))) EditorGUIUtility.PingObject(p);
+                    if (GUILayout.Button("find", GUILayout.Width(40))) EditorGUIUtility.PingObject(p);
                 }
             }
             using (new EditorGUILayout.HorizontalScope())
             {
                 _newPrefabName = EditorGUILayout.TextField(_newPrefabName);
                 using (new EditorGUI.DisabledScope(selShapes.Count == 0 && selEye < 0))
-                    if (GUILayout.Button("Save selection as prefab", GUILayout.Width(170))) SaveSelectionAsPrefab();
+                    if (GUILayout.Button("save selection as prefab", GUILayout.Width(170))) SaveSelectionAsPrefab();
             }
-            EditorGUILayout.LabelField("Ctrl/Cmd-click parts to select several, then save them as a reusable part.", EditorStyles.wordWrappedMiniLabel);
+            CritterStyles.Note("Ctrl/Cmd-click parts to select several, then save them as a reusable part.");
         }
 
         void SaveSelectionAsPrefab()
@@ -277,12 +295,12 @@ namespace CritterCrafter.EditorTools
 
         void DrawImport()
         {
-            EditorGUILayout.LabelField("Turn any mesh (FBX/OBJ/... already imported into Unity) into a shape that blends, cuts and sculpts like the others. " +
-                "Closed (watertight) meshes work best. Mind the licence of meshes you import.", EditorStyles.wordWrappedMiniLabel);
+            CritterStyles.Note("Turns any mesh already in your project (FBX, OBJ...) into a shape that blends, cuts and sculpts like the rest. " +
+                "Closed, watertight meshes work best. Imported meshes keep their own licence.");
             _importSource = EditorGUILayout.ObjectField("Mesh or model", _importSource, typeof(UnityEngine.Object), false);
             _importResolution = EditorGUILayout.IntSlider("Voxel resolution", _importResolution, 16, 96);
             using (new EditorGUI.DisabledScope(_importSource == null))
-                if (GUILayout.Button("Import as shape")) ImportMesh();
+                if (GUILayout.Button("import as shape")) ImportMesh();
         }
 
         void ImportMesh()
@@ -354,30 +372,24 @@ namespace CritterCrafter.EditorTools
 
         void DrawPartsList()
         {
-            Header("Parts (top to bottom = build order)");
+            Header("Parts, in build order");
             foreach (var s in M.shapes.ToList())
             {
-                bool sel = selShapes.Contains(s.id);
-                using (new Row(sel))
-                {
-                    bool vis = GUILayout.Toggle(s.visible, GUIContent.none, GUILayout.Width(16));
-                    if (vis != s.visible) { RecordUndo("Visibility"); s.visible = vis; Changed(); }
-                    string icon = s.blend == BlendMode.SmoothUnion ? "◍" : s.blend == BlendMode.HardUnion ? "■" : s.blend == BlendMode.Subtract ? "✂" : "∩";
-                    string mirror = s.mirrorPartnerId >= 0 ? " ⇆" : "";
-                    string bone = s.boneId >= 0 ? $"  [{M.FindBone(s.boneId)?.name}]" : "";
-                    if (GUILayout.Button($"{icon} {s.name}{mirror}{bone}", EditorStyles.label))
-                        SelectShape(s.id, Event.current.control || Event.current.command || Event.current.shift);
-                }
+                bool cutter = s.blend == BlendMode.Subtract || s.blend == BlendMode.Intersect;
+                string tag = CritterStyles.BlendTag(s.blend)
+                             + (s.mirrorPartnerId >= 0 ? ", paired" : "")
+                             + (s.boneId >= 0 ? ", on " + M.FindBone(s.boneId)?.name : "");
+                if (PartRow(s.name, tag, CritterStyles.BlendTagColor(s.blend), cutter ? (Color?)null : s.color, null,
+                        selShapes.Contains(s.id), s.visible, out bool vis))
+                    SelectShape(s.id, Event.current.control || Event.current.command || Event.current.shift);
+                if (vis != s.visible) { RecordUndo("Visibility"); s.visible = vis; Changed(); }
             }
             foreach (var e in M.eyes.ToList())
             {
-                bool sel = selEye == e.id;
-                using (new Row(sel))
-                {
-                    bool vis = GUILayout.Toggle(e.visible, GUIContent.none, GUILayout.Width(16));
-                    if (vis != e.visible) { RecordUndo("Visibility"); e.visible = vis; Changed(); }
-                    if (GUILayout.Button($"👁 {e.name} ({e.style})" + (e.mirrorPartnerId >= 0 ? " ⇆" : ""), EditorStyles.label)) SelectEye(e.id);
-                }
+                string tag = e.style.ToString().ToLowerInvariant() + " eye" + (e.mirrorPartnerId >= 0 ? ", paired" : "");
+                if (PartRow(e.name, tag, CritterStyles.Muted, null, ShapeIcons.ForEye(e.style), selEye == e.id, e.visible, out bool vis))
+                    SelectEye(e.id);
+                if (vis != e.visible) { RecordUndo("Visibility"); e.visible = vis; Changed(); }
             }
 
             using (new EditorGUILayout.HorizontalScope())
@@ -385,16 +397,48 @@ namespace CritterCrafter.EditorTools
                 bool any = SelectedShape != null || SelectedEye != null;
                 using (new EditorGUI.DisabledScope(!any))
                 {
-                    if (GUILayout.Button("Duplicate")) DuplicateSelection();
-                    if (GUILayout.Button("Mirror copy")) MirrorSelection();
-                    if (GUILayout.Button("Delete")) DeleteSelection();
+                    if (GUILayout.Button("duplicate")) DuplicateSelection();
+                    if (GUILayout.Button("mirror copy")) MirrorSelection();
+                    if (GUILayout.Button("delete")) DeleteSelection();
                 }
                 using (new EditorGUI.DisabledScope(SelectedShape == null))
                 {
-                    if (GUILayout.Button("▲", GUILayout.Width(24))) MoveSelected(-1);
-                    if (GUILayout.Button("▼", GUILayout.Width(24))) MoveSelected(1);
+                    if (GUILayout.Button("up", GUILayout.Width(34))) MoveSelected(-1);
+                    if (GUILayout.Button("down", GUILayout.Width(44))) MoveSelected(1);
                 }
             }
+        }
+
+        /// <summary>
+        /// One line in the parts list: a visibility tick, a colour swatch (or a hollow square for cutters,
+        /// or a tiny icon for eyes), the name, and a quiet tag on the right. Returns true when clicked.
+        /// </summary>
+        bool PartRow(string name, string tag, Color tagColor, Color? swatch, Texture icon, bool selected, bool visible, out bool newVisible)
+        {
+            var r = CritterStyles.RowRect(selected, 20f);
+            newVisible = GUI.Toggle(new Rect(r.x + 4, r.y + 2, 16, 16), visible, GUIContent.none);
+            var mark = new Rect(r.x + 24, r.y + 5, 10, 10);
+            if (Event.current.type == EventType.Repaint)
+            {
+                if (icon != null) GUI.DrawTexture(new Rect(r.x + 22, r.y + 2, 15, 15), icon, ScaleMode.ScaleToFit, true);
+                else if (swatch.HasValue) CritterStyles.Swatch(mark, swatch.Value);
+                else CritterStyles.DrawOutline(mark, tagColor);
+            }
+            var nameStyle = CritterStyles.RowLabel;
+            var oldColor = nameStyle.normal.textColor;
+            if (!visible) nameStyle.normal.textColor = CritterStyles.Muted;
+            float tagW = Mathf.Min(CritterStyles.Tag.CalcSize(new GUIContent(tag)).x + 4, r.width * 0.5f);
+            GUI.Label(new Rect(r.x + 42, r.y + 1, r.width - 48 - tagW, r.height - 2), name, nameStyle);
+            nameStyle.normal.textColor = oldColor;
+            var tagStyle = CritterStyles.Tag;
+            var oldTag = tagStyle.normal.textColor;
+            tagStyle.normal.textColor = tagColor;
+            GUI.Label(new Rect(r.xMax - tagW - 4, r.y + 1, tagW, r.height - 2), tag, tagStyle);
+            tagStyle.normal.textColor = oldTag;
+            var e = Event.current;
+            if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition) && e.mousePosition.x > r.x + 22)
+            { e.Use(); return true; }
+            return false;
         }
 
         void MoveSelected(int dir)
@@ -516,7 +560,7 @@ namespace CritterCrafter.EditorTools
             if (s.type == ShapeType.ImportedMesh)
             {
                 var v = M.FindVolume(s.volumeId);
-                EditorGUILayout.LabelField("Imported mesh", v != null ? $"{v.name} ({v.nx}×{v.ny}×{v.nz} voxels)" : "missing!");
+                EditorGUILayout.LabelField("Imported mesh", v != null ? $"{v.name} ({v.nx} x {v.ny} x {v.nz} voxels)" : "missing!");
             }
         }
 
@@ -563,7 +607,7 @@ namespace CritterCrafter.EditorTools
             {
                 using (new Row(i == selSplinePoint))
                 {
-                    if (GUILayout.Button($"#{i}", EditorStyles.miniButton, GUILayout.Width(32))) { selSplinePoint = i; SceneView.RepaintAll(); }
+                    if (GUILayout.Button((i + 1).ToString(), GUILayout.Width(32))) { selSplinePoint = i; SceneView.RepaintAll(); }
                     radii[i] = EditorGUILayout.Slider("Thickness", radii[i], 0.001f, 0.5f);
                 }
             }
@@ -577,7 +621,7 @@ namespace CritterCrafter.EditorTools
             }
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Add point at end"))
+                if (GUILayout.Button("add point at end"))
                 {
                     RecordUndo("Add spline point");
                     var pts = s.splinePoints;
@@ -589,7 +633,7 @@ namespace CritterCrafter.EditorTools
                 }
                 using (new EditorGUI.DisabledScope(selSplinePoint < 0 || selSplinePoint >= s.splinePoints.Count))
                 {
-                    if (GUILayout.Button("Insert after selected"))
+                    if (GUILayout.Button("insert after selected"))
                     {
                         RecordUndo("Insert spline point");
                         int i = selSplinePoint;
@@ -599,7 +643,7 @@ namespace CritterCrafter.EditorTools
                         selSplinePoint = i + 1;
                         SyncMirror(s); Changed();
                     }
-                    if (GUILayout.Button("Remove selected") && s.splinePoints.Count > 1)
+                    if (GUILayout.Button("remove selected") && s.splinePoints.Count > 1)
                     {
                         RecordUndo("Remove spline point");
                         s.splinePoints.RemoveAt(selSplinePoint);
@@ -640,7 +684,7 @@ namespace CritterCrafter.EditorTools
                 SyncMirror(e);
                 Changed(GUIUtility.hotControl != 0);
             }
-            if (GUILayout.Button("Move eye: click on the body"))
+            if (GUILayout.Button("move eye: click on the body"))
             {
                 int id = e.id;
                 BeginPlacing("move " + e.name, hit =>
@@ -669,13 +713,13 @@ namespace CritterCrafter.EditorTools
             foreach (var s in M.shapes)
             {
                 if (!s.visible) continue;
-                if (s.blend == BlendMode.Subtract) DrawShapeWire(s, new Color(1f, 0.3f, 0.3f, 0.8f));
-                else if (s.blend == BlendMode.Intersect) DrawShapeWire(s, new Color(0.3f, 0.6f, 1f, 0.8f));
+                if (s.blend == BlendMode.Subtract) DrawShapeWire(s, CritterStyles.Cut);
+                else if (s.blend == BlendMode.Intersect) DrawShapeWire(s, CritterStyles.Keep);
             }
             foreach (var sid in selShapes)
             {
                 var s = M.FindShape(sid);
-                if (s != null) DrawShapeWire(s, new Color(1f, 0.85f, 0.2f, 1f));
+                if (s != null) DrawShapeWire(s, CritterStyles.Clay);
             }
 
             // Placing mode
@@ -685,7 +729,7 @@ namespace CritterCrafter.EditorTools
                 bool hasHit = RaycastCreature(e.mousePosition, out var hit);
                 if (hasHit && e.type == EventType.Repaint)
                 {
-                    Handles.color = Color.cyan;
+                    Handles.color = CritterStyles.Clay;
                     Handles.DrawWireDisc(hit.point, hit.normal, HandleUtility.GetHandleSize(hit.point) * 0.1f);
                 }
                 if (e.type == EventType.MouseMove) sv.Repaint();
@@ -756,7 +800,7 @@ namespace CritterCrafter.EditorTools
             {
                 var wp = mtx.MultiplyPoint3x4(s.splinePoints[i].position);
                 float size = HandleUtility.GetHandleSize(wp) * 0.08f;
-                Handles.color = i == selSplinePoint ? Color.yellow : new Color(1f, 0.6f, 0.1f);
+                Handles.color = i == selSplinePoint ? Color.white : CritterStyles.Clay;
                 if (Handles.Button(wp, Quaternion.identity, size, size * 1.3f, Handles.SphereHandleCap)) { selSplinePoint = i; Repaint(); }
                 if (i > 0) Handles.DrawLine(mtx.MultiplyPoint3x4(s.splinePoints[i - 1].position), wp);
             }
@@ -766,7 +810,7 @@ namespace CritterCrafter.EditorTools
                 var wp = mtx.MultiplyPoint3x4(p.position);
                 EditorGUI.BeginChangeCheck();
                 var np = Handles.PositionHandle(wp, Quaternion.Euler(s.rotation));
-                Handles.color = Color.yellow;
+                Handles.color = CritterStyles.Clay;
                 float worldR = p.radius * Mathf.Min(s.scale.x, Mathf.Min(s.scale.y, s.scale.z));
                 float nr = Handles.RadiusHandle(Quaternion.Euler(s.rotation), wp, worldR, true);
                 if (EditorGUI.EndChangeCheck())
@@ -785,7 +829,7 @@ namespace CritterCrafter.EditorTools
         void EyeHandles(EyeNode eye)
         {
             var rot = Quaternion.Euler(eye.rotation);
-            Handles.color = Color.cyan;
+            Handles.color = CritterStyles.Clay;
             Handles.ArrowHandleCap(0, eye.position, rot, eye.size * 1.5f, EventType.Repaint);
             EditorGUI.BeginChangeCheck();
             Vector3 pos = eye.position; Quaternion r = rot;

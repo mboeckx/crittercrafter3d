@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+- New look for the editor window: warm neutral colours with a terracotta accent, numbered workflow steps, hairline section labels, key-style buttons and quiet notes in place of help boxes. Works on both editor skins.
+- The shape library is now a grid of tiles with icons generated from each shape's actual definition. Eyes get their own icons.
+- The parts list shows colour swatches and blend tags; the bone list draws a tree.
+- Scene handles, the timeline and keyframes use the same palette.
+- Removed emoji and symbol glyphs from the UI, since they render inconsistently across platforms.
+
 ## 0.1.0
 First version.
 - Build: 22 basic primitives and 12 spline-based advanced shapes. Each shape can smooth-blend (clay), hard-union, subtract (globally or only from chosen shapes) or intersect. Click-to-place on the body, X-symmetry, part prefabs, importing external meshes as shapes.
