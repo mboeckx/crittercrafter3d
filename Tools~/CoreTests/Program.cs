@@ -162,6 +162,77 @@ static class Program
         var posed = PoseMesh(model, rig, uvMesh, weights, b => b.name == "Head" ? new Vector3(0, 40, 0) : b.name == "Tail" ? new Vector3(0, 45, 0) : Vector3.zero);
         File.WriteAllText(Path.Combine(outDir, "critter_posed.obj"), ObjWriter.Write(posed, "critter.mtl"));
 
+        Console.WriteLine("Style: watercolour and ink");
+        {
+            var styled = model.Clone();
+            styled.style.watercolor = true; styled.style.inkLines = true; styled.style.outline = true;
+            // a hard-edged belly patch so there is a colour border to ink
+            var bodyShape = styled.shapes.First(x => x.name == "Body");
+            styled.paint.dabs.Add(new PaintDab { anchorPartId = bodyShape.id, filterPartId = bodyShape.id, localPos = new Vector3(0, -0.1f, -0.35f), radius = 0.22f, hardness = 1f, color = new Color(0.98f, 0.9f, 0.6f, 1f) });
+            sw.Restart();
+            var sc = PaintCanvas.Build(scene, uvMesh, styled.paint.textureSize);
+            sc.BakeAll(styled);
+            long first = sw.ElapsedMilliseconds;
+            sw.Restart();
+            sc.BakeAll(styled);
+            Console.WriteLine($"  info styled bake {first} ms first time (charts + concavity), {sw.ElapsedMilliseconds} ms after");
+            var again = PaintCanvas.Build(scene, uvMesh, styled.paint.textureSize);
+            again.BakeAll(styled);
+            int diffCov = Enumerable.Range(0, sc.pixels.Length).Count(i => sc.IsCovered(i) && sc.pixels[i] != again.pixels[i]);
+            int diffUnc = Enumerable.Range(0, sc.pixels.Length).Count(i => !sc.IsCovered(i) && sc.pixels[i] != again.pixels[i]);
+            Check(diffCov == 0 && diffUnc == 0, $"style is deterministic (differs: {diffCov} covered, {diffUnc} padding)");
+            int inked = 0, plainDark = 0;
+            for (int t = 0; t < canvas.pixels.Length; t++)
+            {
+                if (!sc.IsCovered(t)) continue;
+                var c = sc.pixels[t];
+                if (c.r + c.g + c.b < 0.4f) inked++;
+                var o = canvas.pixels[t];
+                if (o.r + o.g + o.b < 0.4f) plainDark++;
+            }
+            Check(inked > plainDark + 500, $"ink lines drawn ({inked} dark texels, {plainDark} without style)");
+
+            // incremental painting with the style on must give the same pixels as a full re-bake
+            var dab2 = new PaintDab { anchorPartId = bodyShape.id, filterPartId = -1, localPos = new Vector3(0.2f, 0.15f, -0.25f), radius = 0.08f, hardness = 0.9f, color = new Color(0.3f, 0.2f, 0.7f, 1f) };
+            styled.paint.dabs.Add(dab2);
+            sw.Restart();
+            bool appliedStyled = sc.ApplyDab(styled, dab2, out var sd);
+            Check(appliedStyled, $"styled incremental dab {sd} in {sw.ElapsedMilliseconds} ms");
+            var full = PaintCanvas.Build(scene, uvMesh, styled.paint.textureSize);
+            full.BakeAll(styled);
+            float worst = 0f;
+            for (int t = 0; t < sc.pixels.Length; t++)
+            {
+                if (!sc.IsCovered(t)) continue;
+                var a = sc.pixels[t]; var b = full.pixels[t];
+                worst = Math.Max(worst, Math.Max(Math.Abs(a.r - b.r), Math.Max(Math.Abs(a.g - b.g), Math.Abs(a.b - b.b))));
+            }
+            Check(worst < 1e-4f, $"styled incremental dab matches a full re-bake (max diff {worst:G3})");
+
+            styled.style.watercolor = styled.style.inkLines = false;
+            var off = PaintCanvas.Build(scene, uvMesh, styled.paint.textureSize);
+            off.BakeAll(styled);
+            sc.BakeAll(styled);
+            Check(Enumerable.Range(0, off.pixels.Length).All(i => off.pixels[i] == sc.pixels[i]), "turning the style off restores the plain paint");
+
+            var size = CritterMath.MaxComp(uvMesh.ComputeBounds().size);
+            var hull = OutlineMesher.Build(uvMesh, styled.style.OutlineWorldWidth(size));
+            Check(hull.VertexCount == uvMesh.VertexCount && hull.triangles.Count == uvMesh.triangles.Count, "outline hull matches the mesh vertex for vertex (shares skin weights)");
+            bool outward = true;
+            for (int i = 0; i < hull.VertexCount; i += 97)
+                if (Vector3.Dot(hull.vertices[i] - uvMesh.vertices[i], uvMesh.normals[i]) <= 0f) { outward = false; Console.WriteLine($"    v{i} part {uvMesh.partIds[i]} off {hull.vertices[i] - uvMesh.vertices[i]} n {uvMesh.normals[i]}"); break; }
+            Check(outward, "outline hull is pushed outwards");
+
+            // pictures: styled texture, and the hull for the renderer
+            styled.style.watercolor = styled.style.inkLines = true;
+            styled.paint.dabs.Remove(dab2);
+            sc.BakeAll(styled);
+            File.WriteAllText(Path.Combine(outDir, "critter_style.mtl"), ObjWriter.WriteMtl("critter_style.ppm"));
+            File.WriteAllText(Path.Combine(outDir, "critter_style.obj"), ObjWriter.Write(uvMesh, "critter_style.mtl"));
+            WritePpm(Path.Combine(outDir, "critter_style.ppm"), sc);
+            File.WriteAllText(Path.Combine(outDir, "critter_outline.obj"), ObjWriter.Write(hull));
+        }
+
         Console.WriteLine(_fail == 0 ? "ALL PASSED" : $"{_fail} FAILED");
         return _fail == 0 ? 0 : 1;
     }

@@ -89,6 +89,33 @@ namespace CritterCrafter.EditorTools
             smr.sharedMesh = mesh; smr.sharedMaterial = mat; smr.bones = bones; smr.rootBone = bones[0];
             smr.localBounds = ToRootSpace(mesh.bounds, bones[0]);
 
+            // Ink outline: a second skinned mesh (inverted hull) with a flat unlit material
+            var outlineMesh = build.CreateOutlineMesh(o.name + "_Outline");
+            var outlinePath = $"{dir}/{o.name}_Outline.asset";
+            var outlineMatPath = $"{dir}/{o.name}_Outline.mat";
+            if (outlineMesh != null)
+            {
+                outlineMesh.UploadMeshData(false);
+                AssetDatabase.DeleteAsset(outlinePath);
+                AssetDatabase.CreateAsset(outlineMesh, outlinePath);
+                var inkMat = AssetDatabase.LoadAssetAtPath<Material>(outlineMatPath);
+                if (inkMat == null)
+                {
+                    inkMat = CritterPreview.CreateInkMaterial(snapshot.style.inkColor);
+                    inkMat.hideFlags = HideFlags.None;
+                    AssetDatabase.CreateAsset(inkMat, outlineMatPath);
+                }
+                CritterPreview.SetInkColor(inkMat, snapshot.style.inkColor);
+                EditorUtility.SetDirty(inkMat);
+                var outlineGo = new GameObject("Outline");
+                outlineGo.transform.SetParent(root.transform, false);
+                var osmr = outlineGo.AddComponent<SkinnedMeshRenderer>();
+                osmr.sharedMesh = outlineMesh; osmr.sharedMaterial = inkMat; osmr.bones = bones; osmr.rootBone = bones[0];
+                osmr.localBounds = smr.localBounds;
+                osmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            else AssetDatabase.DeleteAsset(outlinePath);
+
             // Blinking
             if (o.blink && snapshot.blink.enabled && snapshot.eyes.Count > 0)
             {

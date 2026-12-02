@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+- Watercolour finish for the texture: thin washes, bleeding ragged borders, pooled edges, blotchiness, grain and paper texture, and painted shading with white highlights. Your paint is not changed, and all of it is baked into the PNG.
+- Ink lines on the texture where colours meet, around eyes and hard parts, and in folds, with brush-pen line weight.
+- Silhouette outline: an inverted-hull skinned mesh with a flat unlit material (Built-in, URP, HDRP), shown in the preview and included in exported prefabs.
+- "Storybook" preset that turns on all of the above.
+- Texture baking is now deterministic: texels on shared triangle edges no longer depend on thread timing.
+
 ## 0.2.0
 - New look for the editor window: warm neutral colours with a terracotta accent, numbered workflow steps, hairline section labels, key-style buttons and quiet notes in place of help boxes. Works on both editor skins.
 - The shape library is now a grid of tiles with icons generated from each shape's actual definition. Eyes get their own icons.

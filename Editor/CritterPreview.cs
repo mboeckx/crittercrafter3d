@@ -40,14 +40,28 @@ namespace CritterCrafter.EditorTools
             return b;
         }
 
-        public Mesh CreateUnityMesh(string name)
+        public Mesh CreateUnityMesh(string name) => CreateUnityMesh(mesh, name);
+
+        /// <summary>
+        /// The ink outline as a skinned mesh (an inverted hull of the body that shares its skin weights),
+        /// or null when the outline is off.
+        /// </summary>
+        public Mesh CreateOutlineMesh(string name)
+        {
+            var st = snapshot.style;
+            if (st == null || !st.outline || mesh.VertexCount == 0) return null;
+            float creatureSize = CritterMath.MaxComp(mesh.ComputeBounds().size);
+            return CreateUnityMesh(OutlineMesher.Build(mesh, st.OutlineWorldWidth(creatureSize)), name);
+        }
+
+        Mesh CreateUnityMesh(MeshData src, string name)
         {
             var m = new Mesh { name = name };
-            m.indexFormat = mesh.VertexCount > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
-            m.SetVertices(mesh.vertices);
-            m.SetNormals(mesh.normals);
-            if (mesh.uvs != null) m.uv = mesh.uvs;
-            m.SetTriangles(mesh.triangles, 0);
+            m.indexFormat = src.VertexCount > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            m.SetVertices(src.vertices);
+            m.SetNormals(src.normals);
+            if (src.uvs != null) m.uv = src.uvs;
+            m.SetTriangles(src.triangles, 0);
             var bw = new BoneWeight[weights.Length];
             for (int i = 0; i < bw.Length; i++)
             {
@@ -82,7 +96,9 @@ namespace CritterCrafter.EditorTools
         public event Action Rebuilt;
 
         GameObject _root;
-        SkinnedMeshRenderer _smr;
+        SkinnedMeshRenderer _smr, _outline;
+        Mesh _outlineMesh;
+        Material _outlineMat;
         Transform[] _bones = new Transform[0];
         Mesh _mesh;
         Texture2D _tex;
@@ -149,6 +165,12 @@ namespace CritterCrafter.EditorTools
             _smr.updateWhenOffscreen = true;
             _mat = CreateMaterial();
             _smr.sharedMaterial = _mat;
+            var outline = new GameObject("Outline") { hideFlags = HideFlags.DontSave };
+            outline.transform.SetParent(_root.transform, false);
+            _outline = outline.AddComponent<SkinnedMeshRenderer>();
+            _outline.updateWhenOffscreen = true;
+            _outlineMat = CreateInkMaterial(Color.black);
+            _outline.sharedMaterial = _outlineMat;
             SceneVisibilityManager.instance.DisablePicking(_root, true);
         }
 
@@ -163,6 +185,30 @@ namespace CritterCrafter.EditorTools
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.25f);
             m.hideFlags = HideFlags.DontSave;
             return m;
+        }
+
+        /// <summary>
+        /// A flat, unlit colour material for the outline in whichever render pipeline the project uses
+        /// (Built-in, URP or HDRP). No custom shader: the hull's flipped triangles do the work.
+        /// </summary>
+        public static Material CreateInkMaterial(Color color)
+        {
+            var rp = GraphicsSettings.currentRenderPipeline;
+            string rpName = rp != null ? rp.GetType().Name : "";
+            Shader sh = null;
+            if (rpName.Contains("Universal")) sh = Shader.Find("Universal Render Pipeline/Unlit");
+            else if (rpName.Contains("HDRenderPipeline") || rpName.Contains("HighDefinition")) sh = Shader.Find("HDRP/Unlit");
+            if (sh == null) sh = Shader.Find("Unlit/Color");
+            var m = new Material(sh) { hideFlags = HideFlags.DontSave };
+            SetInkColor(m, color);
+            return m;
+        }
+
+        public static void SetInkColor(Material m, Color c)
+        {
+            c.a = 1f;
+            foreach (var prop in new[] { "_BaseColor", "_UnlitColor", "_Color" })
+                if (m.HasProperty(prop)) m.SetColor(prop, c);
         }
 
         void Apply(CritterBuild b)
@@ -181,6 +227,14 @@ namespace CritterCrafter.EditorTools
             _smr.bones = _bones;
             _smr.rootBone = _bones.Length > 0 ? _bones[0] : _root.transform;
             _smr.sharedMesh = _mesh;
+            if (_outlineMesh != null) UnityEngine.Object.DestroyImmediate(_outlineMesh);
+            _outlineMesh = b.CreateOutlineMesh("Critter Preview Outline");
+            if (_outlineMesh != null) _outlineMesh.hideFlags = HideFlags.DontSave;
+            _outline.sharedMesh = _outlineMesh;
+            _outline.bones = _bones;
+            _outline.rootBone = _smr.rootBone;
+            _outline.enabled = _outlineMesh != null;
+            SetInkColor(_outlineMat, b.snapshot.style.inkColor);
             Rebuilt?.Invoke();
             SceneView.RepaintAll();
         }
@@ -259,6 +313,8 @@ namespace CritterCrafter.EditorTools
             if (_mesh != null) UnityEngine.Object.DestroyImmediate(_mesh);
             if (_tex != null) UnityEngine.Object.DestroyImmediate(_tex);
             if (_mat != null) UnityEngine.Object.DestroyImmediate(_mat);
+            if (_outlineMesh != null) UnityEngine.Object.DestroyImmediate(_outlineMesh);
+            if (_outlineMat != null) UnityEngine.Object.DestroyImmediate(_outlineMat);
             _root = null;
         }
     }

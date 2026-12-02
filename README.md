@@ -27,10 +27,25 @@ Then open **Window → Critter Crafter** (Ctrl/Cmd+Shift+K) and click **new crit
 | **Sculpt** | A liquify tool: **Grab** drags the surface around, **Inflate**/**Deflate** push it out or in. `[` and `]` change the brush size. Strokes are stored, so you can still move the shapes underneath afterwards. |
 | **Skeleton** | Add bone chains for spines, tails and limbs, or fit a chain to a spline shape. Mirror bones to the other side. Each bone is a **Ball** joint or a **Hinge** (one axis), with min/max angles. Tick parts to make them follow a bone rigidly (hinged objects such as jaws, shells, claws, hats). Unticked parts bend smoothly with the nearest bones. Skin weights are computed automatically. |
 | **Animate** | Choose a time on the timeline, pose the bones (rotation within the joint limits, squash and stretch, root offset), then press **Set keyframe**, or turn on **Auto-key**. The motion between keys is interpolated smoothly. Clips can loop. **Eye blinking** is separate from the keyframes: blink at a random interval between a min and max number of seconds, with all eyes in sync or each eye on its own timer. |
-| **Paint** | A **Brush** (size, hardness, opacity) and a **Fill** tool. They work on all surfaces, or only on the parts you tick or Ctrl-click. Fill one part, or Shift-click to fill the whole creature. |
+| **Paint** | A **Brush** (size, hardness, opacity) and a **Fill** tool. They work on all surfaces, or only on the parts you tick or Ctrl-click. Fill one part, or Shift-click to fill the whole creature. Under **Look** you can give the texture a **watercolour** finish and **ink lines**, and add an **outline** around the silhouette (see below). |
 | **Export** | Creates a prefab with a SkinnedMeshRenderer, a PNG texture, a material, one AnimationClip per clip, an Animator Controller and a `CritterEyeBlink` component. It can also export a static OBJ+PNG and, if Unity's *FBX Exporter* package is installed, a rigged, animated FBX. |
 
 Every change supports Undo.
+
+## Watercolour and ink
+
+The **Look** section of the Paint step adds a hand-made finish on top of your paint. Your paint stays as it is, so you can switch the finish off at any time.
+
+* **Watercolour** gives you thin washes with the paper showing through, ragged borders where colours run into each other, and darker rims where pigment pools at colour edges. It also adds blotchy washes, pigment grain and paper texture, plus painted shading: a second, darker wash on the side away from the light and in folds, with the paper left white on top. Each effect has its own slider, and **reshuffle** gives the same settings with different brush marks.
+* **Ink lines** are drawn into the texture where colours meet, around eyes and hard-joined parts, and along folds. Lines swell and thin like a brush pen.
+* **Outline** adds a second skinned mesh, an inverted hull, that draws the outer contour from every angle with a flat unlit material. It uses Unity's own unlit shader for Built-in, URP or HDRP, so no custom shader is needed.
+* **Storybook preset** turns all three on at once: the look of old hand-painted monster-guide illustrations.
+
+The watercolour and ink lines are baked into the PNG, so they work with any shader, in any engine and in the OBJ export. The outline is part of the exported prefab, but not of the OBJ.
+
+![Plain paint (left) and the storybook preset (right)](Documentation~/images/style-watercolour-ink.png)
+
+*Left: plain paint. Right: the storybook preset, with one extra hard-edged patch painted on the back to show an ink line where colours meet. Both are rendered unlit from the test suite's output.*
 
 ## The look
 
@@ -54,7 +69,7 @@ The core (everything in `Runtime/Core`) doesn't depend on the Unity Editor, so i
 
 The tool is MIT licensed (see `LICENSE`). **Creatures you make with it are entirely yours** and can be used in commercial games without attribution. Meshes you import yourself keep their own licence.
 
-## Status and limitations (v0.1)
+## Status and limitations
 
 * **It hasn't been run inside the Unity Editor yet.** The whole package compiles against Unity's 2021 reference assemblies, and the core pipeline (shapes → mesh → UVs → paint → rig → skinning → posing) is covered by a headless test suite, but the editor UI itself still needs a first real session in Unity. Please report anything odd.
 * **Liquify inside the animation timeline isn't there yet.** Planned as per-keyframe blend shapes. Squash and stretch works today through bone scale.
@@ -62,6 +77,9 @@ The tool is MIT licensed (see `LICENSE`). **Creatures you make with it are entir
 * Shapes with very non-uniform scale blend a little less accurately.
 * The automatic UV layout is simple (cube projection plus packing), so texture space is not used very efficiently. Raise the texture size if paint looks blurry.
 * Hinge axes are in creature space, because bones have no rest rotation.
+* The watercolour shading is baked, so the light direction is fixed (upper left, in front). It's meant for unlit or softly lit games. With strong real-time lighting you'll want *Painted shading* low.
+* With watercolour or ink switched on, each texture bake takes longer: about 0.5 s at 1024, plus a few seconds the first time after a mesh rebuild, while fold depths are measured. On a 4-core machine a brush dab takes about 50 ms.
+* The outline is a constant thickness in world units, so it gets thinner on screen when the creature is far away.
 
 ## Development
 

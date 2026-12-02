@@ -230,6 +230,42 @@ namespace CritterCrafter
         public List<PaintDab> dabs = new List<PaintDab>();
     }
 
+    /// <summary>
+    /// Optional hand-made look applied on top of the paint when the texture is baked: a watercolour
+    /// wash (soft, ragged colour borders, pigment pooling at the edges, grain, painted shading) and ink lines.
+    /// Paint itself is never changed, so the style can be switched off again at any time.
+    /// </summary>
+    [Serializable]
+    public class StyleSettings
+    {
+        public bool watercolor;
+        [Tooltip("How far the colours thin out so the paper shows through")] [Range(0, 1)] public float wash = 0.45f;
+        [Tooltip("Pigment collecting into darker rims where colours meet")] [Range(0, 1)] public float edgeDarkening = 0.6f;
+        [Tooltip("Soft, ragged borders where colours run into each other")] [Range(0, 1)] public float bleed = 0.5f;
+        [Tooltip("Pigment grain and paper texture")] [Range(0, 1)] public float granulation = 0.4f;
+        [Tooltip("Blotchy, uneven washes")] [Range(0, 1)] public float unevenness = 0.5f;
+        [Tooltip("Darker washes in folds and undersides, paper left white on top")] [Range(0, 1)] public float paintedShading = 0.5f;
+        public Color paperColor = new Color(0.98f, 0.96f, 0.9f, 1f);
+        public int seed = 1;
+
+        public bool inkLines;
+        [Tooltip("Lines where two colours meet (hard-edged paint and fills)")] public bool inkColorEdges = true;
+        [Tooltip("Lines around eyes and hard-joined parts")] public bool inkPartEdges = true;
+        [Tooltip("Lines in folds and creases")] public bool inkCreases = true;
+        [Range(0, 1)] public float inkWidth = 0.4f;
+        [Tooltip("Uneven line weight, like a brush pen")] [Range(0, 1)] public float inkWobble = 0.5f;
+
+        [Tooltip("Outer contour: an inverted-hull mesh that draws the silhouette from every angle")] public bool outline;
+        [Range(0, 1)] public float outlineWidth = 0.35f;
+        public Color inkColor = new Color(0.07f, 0.06f, 0.06f, 1f);
+
+        public bool AffectsTexture => watercolor || inkLines;
+        public StyleSettings Clone() => (StyleSettings)MemberwiseClone();
+
+        /// <summary>Silhouette line thickness in world units for a creature of the given size.</summary>
+        public float OutlineWorldWidth(float creatureSize) => creatureSize * (0.003f + 0.022f * outlineWidth);
+    }
+
     public enum MeshQuality { Draft = 48, Normal = 96, High = 144, Ultra = 200 }
 
     /// <summary>The complete, editable description of a creature.</summary>
@@ -246,6 +282,7 @@ namespace CritterCrafter
         public List<MeshVolume> volumes = new List<MeshVolume>();
         public BlinkSettings blink = new BlinkSettings();
         public PaintSettings paint = new PaintSettings();
+        public StyleSettings style = new StyleSettings();
         public MeshQuality quality = MeshQuality.Normal;
         [Tooltip("Angle above which edges get split normals (hard edges)")] public float hardEdgeAngle = 50f;
         public int nextId = 1;
@@ -274,6 +311,7 @@ namespace CritterCrafter
             }
             c.volumes = new List<MeshVolume>(volumes);
             c.blink = blink.Clone();
+            c.style = (style ?? new StyleSettings()).Clone();
             c.paint = new PaintSettings { textureSize = paint.textureSize, dabs = new List<PaintDab>(paint.dabs) };
             return c;
         }
