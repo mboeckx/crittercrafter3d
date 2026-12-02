@@ -1,0 +1,9 @@
+{
+    "name": "CritterCrafter",
+    "rootNamespace": "CritterCrafter",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "autoReferenced": true
+}

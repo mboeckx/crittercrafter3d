@@ -1,0 +1,9 @@
+{
+    "name": "CritterCrafter.Editor",
+    "rootNamespace": "CritterCrafter.EditorTools",
+    "references": ["CritterCrafter"],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "autoReferenced": true
+}

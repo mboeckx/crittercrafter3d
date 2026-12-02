@@ -1,0 +1,265 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace CritterCrafter.EditorTools
+{
+    /// <summary>Everything produced from a model in one build (mesh, texture, rig, weights).</summary>
+    public sealed class CritterBuild
+    {
+        public CritterModel snapshot;
+        public SdfScene scene;
+        public MeshData mesh;          // unwrapped mesh with uvs
+        public PaintCanvas canvas;
+        public Rig rig;
+        public VertexWeights[] weights;
+        public int resolution;
+        public int textureSize;
+
+        public static CritterBuild Run(CritterModel snapshot, int resolution, int textureSize, CancellationToken ct)
+        {
+            var b = new CritterBuild { snapshot = snapshot, resolution = resolution, textureSize = textureSize };
+            b.scene = new SdfScene(snapshot);
+            var body = DualContouring.Build(b.scene, resolution, snapshot.hardEdgeAngle, ct);
+            foreach (var e in snapshot.eyes) if (e.visible) body.Append(EyeMesher.Build(e));
+            ct.ThrowIfCancellationRequested();
+            b.mesh = body.VertexCount > 0 ? UvUnwrapper.Unwrap(body, textureSize) : body;
+            ct.ThrowIfCancellationRequested();
+            if (b.mesh.VertexCount > 0)
+            {
+                b.canvas = PaintCanvas.Build(b.scene, b.mesh, textureSize);
+                b.canvas.BakeAll(snapshot);
+            }
+            ct.ThrowIfCancellationRequested();
+            b.rig = Rig.Build(snapshot);
+            b.weights = b.mesh.VertexCount > 0 ? Skinning.Compute(snapshot, b.scene, b.mesh, b.rig) : new VertexWeights[0];
+            return b;
+        }
+
+        public Mesh CreateUnityMesh(string name)
+        {
+            var m = new Mesh { name = name };
+            m.indexFormat = mesh.VertexCount > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16;
+            m.SetVertices(mesh.vertices);
+            m.SetNormals(mesh.normals);
+            if (mesh.uvs != null) m.uv = mesh.uvs;
+            m.SetTriangles(mesh.triangles, 0);
+            var bw = new BoneWeight[weights.Length];
+            for (int i = 0; i < bw.Length; i++)
+            {
+                var w = weights[i];
+                bw[i] = new BoneWeight { boneIndex0 = w.b0, weight0 = w.w0, boneIndex1 = w.b1, weight1 = w.w1, boneIndex2 = w.b2, weight2 = w.w2, boneIndex3 = w.b3, weight3 = w.w3 };
+            }
+            m.boneWeights = bw;
+            var bind = new Matrix4x4[rig.bones.Count];
+            for (int i = 0; i < bind.Length; i++)
+                bind[i] = Matrix4x4.TRS(rig.bones[i].restPosition, rig.bones[i].restRotation, Vector3.one).inverse;
+            m.bindposes = bind;
+            m.RecalculateBounds();
+            m.RecalculateTangents();
+            return m;
+        }
+
+        public Texture2D CreateTexture(string name)
+        {
+            var tex = new Texture2D(textureSize, textureSize, TextureFormat.RGBA32, true) { name = name, wrapMode = TextureWrapMode.Clamp };
+            if (canvas != null) tex.SetPixels32(canvas.ToColor32());
+            tex.Apply(true);
+            return tex;
+        }
+    }
+
+    /// <summary>Owns the hidden preview object in the open scene and rebuilds it asynchronously.</summary>
+    public sealed class CritterPreview : IDisposable
+    {
+        public CritterBuild Current { get; private set; }
+        public bool Busy => _task != null;
+        public string Status { get; private set; } = "";
+        public event Action Rebuilt;
+
+        GameObject _root;
+        SkinnedMeshRenderer _smr;
+        Transform[] _bones = new Transform[0];
+        Mesh _mesh;
+        Texture2D _tex;
+        Material _mat;
+
+        Task<CritterBuild> _task;
+        CancellationTokenSource _cts;
+        CritterModel _pending;
+        bool _pendingDraft;
+        DateTime _started;
+
+        public Transform[] Bones => _bones;
+        public GameObject Root => _root;
+
+        public void Request(CritterModel model, bool draft)
+        {
+            _pending = model.Clone();
+            _pendingDraft = draft;
+            if (_task != null && !draft) _cts?.Cancel(); // a final build supersedes a running draft
+        }
+
+        public void Tick()
+        {
+            if (_task != null)
+            {
+                if (!_task.IsCompleted) return;
+                if (_task.Status == TaskStatus.RanToCompletion) Apply(_task.Result);
+                else if (_task.IsFaulted) { Debug.LogException(_task.Exception?.GetBaseException()); Status = "Build failed (see console)"; }
+                _task = null;
+            }
+            if (_pending != null)
+            {
+                var snap = _pending; bool draft = _pendingDraft; _pending = null;
+                int res = draft ? Math.Min((int)MeshQuality.Draft, (int)snap.quality) : (int)snap.quality;
+                int tex = draft ? Math.Min(512, snap.paint.textureSize) : snap.paint.textureSize;
+                _cts = new CancellationTokenSource();
+                var ct = _cts.Token;
+                _started = DateTime.Now;
+                Status = draft ? "Building (draft)..." : "Building...";
+                _task = Task.Run(() => CritterBuild.Run(snap, res, tex, ct), ct);
+            }
+        }
+
+        /// <summary>Blocks until the pending build is finished (used before exporting / painting).</summary>
+        public void Flush()
+        {
+            for (int i = 0; i < 2 && (_task != null || _pending != null); i++)
+            {
+                Tick();
+                if (_task != null) try { _task.Wait(); } catch { /* reported in Tick */ }
+                Tick();
+            }
+        }
+
+        void EnsureObjects()
+        {
+            if (_root != null) return;
+            _root = GameObject.Find("Critter Crafter Preview");
+            if (_root != null) UnityEngine.Object.DestroyImmediate(_root);
+            _root = new GameObject("Critter Crafter Preview") { hideFlags = HideFlags.DontSave };
+            var body = new GameObject("Body") { hideFlags = HideFlags.DontSave };
+            body.transform.SetParent(_root.transform, false);
+            _smr = body.AddComponent<SkinnedMeshRenderer>();
+            _smr.updateWhenOffscreen = true;
+            _mat = CreateMaterial();
+            _smr.sharedMaterial = _mat;
+            SceneVisibilityManager.instance.DisablePicking(_root, true);
+        }
+
+        public static Material CreateMaterial()
+        {
+            var rp = GraphicsSettings.currentRenderPipeline;
+            Material m = null;
+            if (rp != null && rp.defaultMaterial != null) m = new Material(rp.defaultMaterial);
+            if (m == null) { var sh = Shader.Find("Standard"); m = new Material(sh != null ? sh : Shader.Find("Diffuse")); }
+            m.color = Color.white;
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.25f);
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.25f);
+            m.hideFlags = HideFlags.DontSave;
+            return m;
+        }
+
+        void Apply(CritterBuild b)
+        {
+            Current = b;
+            Status = $"{b.mesh.TriangleCount:N0} triangles, built in {(DateTime.Now - _started).TotalSeconds:F1}s";
+            EnsureObjects();
+            if (_mesh != null) UnityEngine.Object.DestroyImmediate(_mesh);
+            if (_tex != null) UnityEngine.Object.DestroyImmediate(_tex);
+            _mesh = b.CreateUnityMesh("Critter Preview");
+            _mesh.hideFlags = HideFlags.DontSave;
+            _tex = b.CreateTexture("Critter Preview Texture");
+            _tex.hideFlags = HideFlags.DontSave;
+            _mat.mainTexture = _tex;
+            RebuildBones(b.rig);
+            _smr.bones = _bones;
+            _smr.rootBone = _bones.Length > 0 ? _bones[0] : _root.transform;
+            _smr.sharedMesh = _mesh;
+            Rebuilt?.Invoke();
+            SceneView.RepaintAll();
+        }
+
+        void RebuildBones(Rig rig)
+        {
+            foreach (var t in _bones) if (t != null && t.parent == _root.transform) UnityEngine.Object.DestroyImmediate(t.gameObject);
+            _bones = new Transform[rig.bones.Count];
+            for (int i = 0; i < rig.bones.Count; i++)
+            {
+                var go = new GameObject(rig.bones[i].name) { hideFlags = HideFlags.DontSave };
+                _bones[i] = go.transform;
+                var parent = rig.bones[i].parent >= 0 ? _bones[rig.bones[i].parent] : _root.transform;
+                go.transform.SetParent(parent, false);
+                rig.GetLocalRest(i, out var lp, out var lr);
+                go.transform.localPosition = lp; go.transform.localRotation = lr; go.transform.localScale = Vector3.one;
+            }
+        }
+
+        /// <summary>Applies a pose (bone id → pose) plus eye blink amounts to the preview bones.</summary>
+        public void ApplyPose(Dictionary<int, BonePose> pose, Func<int, float> blinkForEye)
+        {
+            var b = Current;
+            if (b == null || _bones.Length != b.rig.bones.Count) return;
+            for (int i = 0; i < _bones.Length; i++)
+            {
+                var rb = b.rig.bones[i];
+                if (_bones[i] == null) continue;
+                b.rig.GetLocalRest(i, out var lp, out var lr);
+                if (rb.sourceBoneId >= 0 && pose != null && pose.TryGetValue(rb.sourceBoneId, out var p))
+                {
+                    _bones[i].localPosition = lp + p.offset;
+                    _bones[i].localRotation = lr * Quaternion.Euler(p.rotation);
+                    _bones[i].localScale = p.scale;
+                }
+                else if (rb.isLid)
+                {
+                    float blink = blinkForEye != null ? blinkForEye(rb.eyeId) : 0f;
+                    _bones[i].localPosition = lp;
+                    _bones[i].localRotation = lr * Quaternion.AngleAxis(rb.blinkAngle * blink, rb.blinkAxis);
+                    _bones[i].localScale = Vector3.one;
+                }
+                else if (rb.eyeId >= 0)
+                {
+                    bool hasLid = b.rig.lidToIndex.ContainsKey(rb.eyeId);
+                    float blink = blinkForEye != null ? blinkForEye(rb.eyeId) : 0f;
+                    _bones[i].localPosition = lp; _bones[i].localRotation = lr;
+                    _bones[i].localScale = hasLid ? Vector3.one : new Vector3(1f, Mathf.Lerp(1f, 0.08f, blink), 1f);
+                }
+                else
+                {
+                    _bones[i].localPosition = lp; _bones[i].localRotation = lr; _bones[i].localScale = Vector3.one;
+                }
+            }
+        }
+
+        /// <summary>Updates part of the preview texture after an incremental paint dab.</summary>
+        public void UploadTextureRect(RectInt r)
+        {
+            var b = Current;
+            if (b?.canvas == null || _tex == null || _tex.width != b.canvas.size) return;
+            var px = b.canvas.pixels;
+            var block = new Color[r.width * r.height];
+            for (int y = 0; y < r.height; y++)
+                Array.Copy(px, r.x + (r.y + y) * b.canvas.size, block, y * r.width, r.width);
+            _tex.SetPixels(r.x, r.y, r.width, r.height, block);
+            _tex.Apply(true);
+        }
+
+        public void SetVisible(bool v) { if (_root != null) _root.SetActive(v); }
+
+        public void Dispose()
+        {
+            _cts?.Cancel();
+            if (_root != null) UnityEngine.Object.DestroyImmediate(_root);
+            if (_mesh != null) UnityEngine.Object.DestroyImmediate(_mesh);
+            if (_tex != null) UnityEngine.Object.DestroyImmediate(_tex);
+            if (_mat != null) UnityEngine.Object.DestroyImmediate(_mat);
+            _root = null;
+        }
+    }
+}

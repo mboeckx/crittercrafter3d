@@ -1,0 +1,71 @@
+# Critter Crafter
+
+A Spore-style creature creator that runs inside the **Unity Editor**. You build creatures from simple and advanced shapes that you blend like clay or cut with each other, then sculpt, rig, animate and paint them. You export them as normal Unity assets that are **yours to use in commercial games**.
+
+There's no AI-generated art and no third-party art. Every shape is generated mathematically by the tool.
+
+![Sample critter](Documentation~/images/sample-critter.png)
+*The built-in sample ("Sample" button), rendered from the exported mesh and texture: smooth clay blends, hard-edged plates and hat, a ball cut out of the hat only, a mouth cut, lidded eyes, part colours and painted spots.*
+
+![Posed](Documentation~/images/sample-critter-posed.png)
+*The same mesh skinned to its skeleton, with the head turned 40° and the tail swung 45°.*
+
+## Install
+
+Requires Unity **2021.3 LTS or newer**. It works with the Built-in pipeline, URP and HDRP, because the preview uses the pipeline's default material.
+
+* **Package Manager → + → Add package from git URL…** and enter the repository URL (for example `https://github.com/mboeckx/crittercrafter3d.git`), **or**
+* copy the repository into your project's `Packages/` folder.
+
+Then open **Window → Critter Crafter** (Ctrl/Cmd+Shift+K) and click **Sample** or **New**. Work in an empty scene: the creature is shown at the world origin. The preview object is never saved into your scene.
+
+## Workflow
+
+| Tab | What you do |
+|---|---|
+| **Build** | Pick a shape from the library, then click on the creature to place it. A shape's **Blend** setting decides how it meets the rest: **Smooth** melts like clay (adjustable reach), **Hard** keeps its own corners, **Subtract** cuts it out of everything above it or only out of the shapes you tick ("cut this ball out of this cube"), and **Intersect** keeps the overlap. Use the normal Move/Rotate/Scale tools (W/E/R) on the selected part. Spline shapes (snake, tentacle, claw, horn, leg, arm, tail, ear, beak…) have points you can drag and make thicker or thinner one by one, and you can add or insert as many as you like for more bends. Eyes come in 6 styles with optional lids. **Symmetry** keeps left/right copies in sync. Select several parts (Ctrl/Cmd-click) and **Save selection as prefab** to reuse them later; they then appear under *My part prefabs*. **Import external mesh** turns any mesh in your project into a shape that blends and cuts like the built-in ones. |
+| **Sculpt** | A liquify tool: **Grab** drags the surface around, **Inflate**/**Deflate** push it out or in. `[` and `]` change the brush size. Strokes are stored, so you can still move the shapes underneath afterwards. |
+| **Skeleton** | Add bone chains for spines, tails and limbs, or fit a chain to a spline shape. Mirror bones to the other side. Each bone is a **Ball** joint or a **Hinge** (one axis), with min/max angles. Tick parts to make them follow a bone rigidly (hinged objects such as jaws, shells, claws, hats). Unticked parts bend smoothly with the nearest bones. Skin weights are computed automatically. |
+| **Animate** | Choose a time on the timeline, pose the bones (rotation within the joint limits, squash and stretch, root offset), then press **Set keyframe**, or turn on **Auto-key**. The motion between keys is interpolated smoothly. Clips can loop. **Eye blinking** is separate from the keyframes: blink at a random interval between a min and max number of seconds, with all eyes in sync or each eye on its own timer. |
+| **Paint** | A **Brush** (size, hardness, opacity) and a **Fill** tool. They work on all surfaces, or only on the parts you tick or Ctrl-click. Fill one part, or Shift-click to fill the whole creature. |
+| **Export** | Creates a prefab with a SkinnedMeshRenderer, a PNG texture, a material, one AnimationClip per clip, an Animator Controller and a `CritterEyeBlink` component. It can also export a static OBJ+PNG and, if Unity's *FBX Exporter* package is installed, a rigged, animated FBX. |
+
+Every change supports Undo.
+
+## How it works (for the curious)
+
+* Every shape is a **signed distance field** (SDF), so smooth blends, hard unions, cuts and intersections are cheap, exact operations. Sculpt strokes are extra entries: Grab warps the space around the brush (like liquify), and Inflate/Deflate add a bump to the field.
+* The field is turned into a mesh with **dual contouring**, which keeps hard corners crisp, unlike marching cubes. It only samples a narrow band around the surface and runs multi-threaded. While you drag, a low-resolution draft is shown, and the full-quality mesh is rebuilt when you let go.
+* Textures use an automatic UV layout. **Paint is stored in 3D**, anchored to the part it was painted on, so the texture can be re-baked after any shape edit without losing paint.
+* Skin weights blend between parts in the clay-blend zones, are smoothed over the surface, and are combined with distance-to-bone weights.
+* Animation keys are written to `AnimationClip`s with the same curve tangents the preview uses, so the clip plays in your game exactly as it did in the editor.
+
+The core (everything in `Runtime/Core`) doesn't depend on the Unity Editor, so it can also generate creatures at runtime.
+
+## Licence
+
+The tool is MIT licensed (see `LICENSE`). **Creatures you make with it are entirely yours** and can be used in commercial games without attribution. Meshes you import yourself keep their own licence.
+
+## Status and limitations (v0.1)
+
+* **It hasn't been run inside the Unity Editor yet.** The whole package compiles against Unity's 2021 reference assemblies, and the core pipeline (shapes → mesh → UVs → paint → rig → skinning → posing) is covered by a headless test suite, but the editor UI itself still needs a first real session in Unity. Please report anything odd.
+* **Liquify inside the animation timeline isn't there yet.** Planned as per-keyframe blend shapes. Squash and stretch works today through bone scale.
+* At *Normal* quality a rebuild takes about 1 s on a 4-core machine. *Draft* is used while dragging, and *High*/*Ultra* are meant for export.
+* Shapes with very non-uniform scale blend a little less accurately.
+* The automatic UV layout is simple (cube projection plus packing), so texture space is not used very efficiently. Raise the texture size if paint looks blurry.
+* Hinge axes are in creature space, because bones have no rest rotation.
+
+## Development
+
+```
+# compile the whole package against Unity's reference assemblies
+dotnet build "Tools~/CompileCheck" -p:UnityLib=<folder containing UnityEngine.dll and UnityEditor.dll>
+
+# run the headless core tests (writes critter.obj / .ppm / critter_posed.obj to the output folder)
+dotnet run -c Release --project "Tools~/CoreTests" -p:UnityLib=<folder> -- <output folder>
+
+# render an OBJ + texture to a PNG contact sheet (numpy + Pillow)
+python3 "Tools~/render_obj.py" critter.obj critter.ppm render.png
+```
+
+Reference assemblies are available on NuGet, for example the `Unity3D.SDK` package (it contains `UnityEngine.dll` and `UnityEditor.dll`). Folders ending in `~` are ignored by Unity.

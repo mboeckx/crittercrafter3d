@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Headless tests for the Unity-independent core, run against the reference UnityEngine.dll.
+       Usage (see README): dotnet run in Tools~/CoreTests with -p:UnityLib=DIR_WITH_UNITYENGINE_DLL then an output folder. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>CS0649;CS0414;CS1591</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Runtime/Core/**/*.cs" />
+    <Compile Include="*.cs" />
+    <Reference Include="UnityEngine"><HintPath>$(UnityLib)/UnityEngine.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

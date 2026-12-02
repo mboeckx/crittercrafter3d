@@ -1,0 +1,5 @@
+Tools~/**/bin/
+Tools~/**/obj/
+Tools~/**/out/
+*.csproj.user
+.DS_Store
