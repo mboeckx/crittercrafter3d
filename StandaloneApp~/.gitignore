@@ -1,0 +1,12 @@
+# Unity makes these when the project is opened
+/Library/
+/Temp/
+/Logs/
+/obj/
+/UserSettings/
+/MemoryCaptures/
+/Builds/
+/ProjectSettings/*
+!/ProjectSettings/ProjectVersion.txt
+*.csproj
+*.sln

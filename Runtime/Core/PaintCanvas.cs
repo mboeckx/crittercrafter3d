@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -9,11 +10,14 @@ namespace CritterCrafter
     /// Texture painting. Every texel knows the 3D point (and part) it shows, so paint is stored as
     /// 3D dabs anchored to parts and can be re-baked onto any new mesh / UV layout.
     /// </summary>
-    public sealed class PaintCanvas
+    public sealed partial class PaintCanvas
     {
         public readonly int size;
+        /// <summary>Final texture: paint plus the optional style, with padded chart borders.</summary>
         public readonly Color[] pixels;
+        readonly Color[] _raw;          // clean paint (part colours + dabs) before styling
         readonly Vector3[] _pos;
+        readonly Vector3[] _nrm;
         readonly int[] _part;
         readonly byte[] _role;
         readonly bool[] _covered;
@@ -26,7 +30,7 @@ namespace CritterCrafter
         {
             this.size = size;
             int n = size * size;
-            pixels = new Color[n]; _pos = new Vector3[n]; _part = new int[n]; _role = new byte[n]; _covered = new bool[n];
+            pixels = new Color[n]; _raw = new Color[n]; _pos = new Vector3[n]; _nrm = new Vector3[n]; _part = new int[n]; _role = new byte[n]; _covered = new bool[n];
             _cell = Math.Max(cell, 1e-4f);
         }
 
@@ -36,9 +40,17 @@ namespace CritterCrafter
             if (mesh.uvs == null) throw new ArgumentException("Mesh has no UVs; run UvUnwrapper first.");
             var bounds = mesh.ComputeBounds();
             var canvas = new PaintCanvas(size, Math.Max(CritterMath.MaxComp(bounds.size) / 48f, 1e-3f));
-            var tris = mesh.triangles; var uv = mesh.uvs; var v = mesh.vertices;
+            var tris = mesh.triangles; var uv = mesh.uvs; var v = mesh.vertices; var nv = mesh.normals;
             int tc = tris.Count / 3;
+            canvas._scene = scene;
+            canvas._creatureSize = Math.Max(CritterMath.MaxComp(bounds.size), 1e-3f);
+            canvas._texelsPerUnit = TexelDensity(mesh, size);
 
+            // Texels on shared edges are reached by more than one triangle. Two passes keep the result
+            // independent of thread timing: first the lowest triangle index claims each texel, then only it writes.
+            var owner = new int[size * size];
+            for (int i = 0; i < owner.Length; i++) owner[i] = int.MaxValue;
+            for (int pass = 0; pass < 2; pass++)
             Parallel.For(0, tc, f =>
             {
                 int ia = tris[f * 3], ib = tris[f * 3 + 1], ic = tris[f * 3 + 2];
@@ -62,6 +74,13 @@ namespace CritterCrafter
                         float w2 = 1f - w0 - w1;
                         if (w0 < eps || w1 < eps || w2 < eps) continue;
                         int t = x + y * size;
+                        if (pass == 0)
+                        {
+                            int cur;
+                            while (f < (cur = Volatile.Read(ref owner[t])) && Interlocked.CompareExchange(ref owner[t], f, cur) != cur) { }
+                            continue;
+                        }
+                        if (owner[t] != f) continue;
                         var wp = v[ia] * w0 + v[ib] * w1 + v[ic] * w2;
                         int part = pa;
                         if (mixed)
@@ -70,7 +89,8 @@ namespace CritterCrafter
                             else part = w0 >= w1 && w0 >= w2 ? pa : (w1 >= w2 ? pb : pc);
                             if (part < 0) part = pa;
                         }
-                        canvas._pos[t] = wp; canvas._part[t] = part; canvas._role[t] = role; canvas._covered[t] = true;
+                        var wn = nv != null && nv.Count == v.Count ? nv[ia] * w0 + nv[ib] * w1 + nv[ic] * w2 : Vector3.up;
+                        canvas._pos[t] = wp; canvas._nrm[t] = CritterMath.Normalize(wn); canvas._part[t] = part; canvas._role[t] = role; canvas._covered[t] = true;
                     }
             });
 
@@ -82,6 +102,21 @@ namespace CritterCrafter
                 list.Add(t);
             }
             return canvas;
+        }
+
+        /// <summary>Average texels per world unit over the whole mesh (charts share one scale).</summary>
+        static float TexelDensity(MeshData mesh, int size)
+        {
+            double uvLen = 0, worldLen = 0;
+            var tris = mesh.triangles; var uv = mesh.uvs; var v = mesh.vertices;
+            for (int i = 0; i < tris.Count; i += 3)
+                for (int k = 0; k < 3; k++)
+                {
+                    int a = tris[i + k], b = tris[i + (k + 1) % 3];
+                    uvLen += CritterMath.Length((Vector3)(uv[a] - uv[b])) * size;
+                    worldLen += CritterMath.Length(v[a] - v[b]);
+                }
+            return worldLen > 1e-9 ? (float)(uvLen / worldLen) : size;
         }
 
         long Key(Vector3 p) => Key((int)Math.Floor(p.x / _cell), (int)Math.Floor(p.y / _cell), (int)Math.Floor(p.z / _cell));
@@ -143,7 +178,7 @@ namespace CritterCrafter
 
             Parallel.For(0, size * size, () => new List<int>(), (t, st, scratch) =>
             {
-                if (!_covered[t]) { pixels[t] = new Color(0, 0, 0, 0); return scratch; }
+                if (!_covered[t]) { _raw[t] = new Color(0, 0, 0, 0); return scratch; }
                 var col = BaseColor(model, t);
                 int after = -1;
                 for (int f = fills.Count - 1; f >= 0; f--)
@@ -168,10 +203,21 @@ namespace CritterCrafter
                     }
                 }
                 col.a = 1f;
-                pixels[t] = col;
+                _raw[t] = col;
                 return scratch;
             }, _ => { });
-            Dilate(0, 0, size - 1, size - 1, 4);
+            Finish(model, new RectInt(0, 0, size, size));
+        }
+
+        /// <summary>Turns clean paint into final pixels inside a rectangle: style (if any), then border padding.</summary>
+        void Finish(CritterModel model, RectInt r)
+        {
+            var style = model.style;
+            if (style != null && style.AffectsTexture) ApplyStyle(model, r);
+            else
+                for (int y = r.yMin; y < r.yMax; y++)
+                    Array.Copy(_raw, r.xMin + y * size, pixels, r.xMin + y * size, r.width);
+            Dilate(r.xMin, r.yMin, r.xMax - 1, r.yMax - 1, 4);
         }
 
         static Color Blend(Color col, in PaintDab d, Vector3 center, Vector3 p, int part)
@@ -196,7 +242,11 @@ namespace CritterCrafter
             var c = xf.TransformPoint(dab.localPos);
             int r = (int)Math.Ceiling(dab.radius / _cell);
             int cx = (int)Math.Floor(c.x / _cell), cy = (int)Math.Floor(c.y / _cell), cz = (int)Math.Floor(c.z / _cell);
-            int minX = size, minY = size, maxX = -1, maxY = -1;
+            bool styled = model.style != null && model.style.AffectsTexture;
+            if (styled) EnsureCharts();
+            // changed texels, boxed per UV chart: styling never mixes charts, and the charts a dab touches
+            // can lie far apart in the atlas, so separate small boxes are much cheaper than one big one
+            var boxes = new Dictionary<int, RectInt>();
             for (int dz = -r; dz <= r; dz++)
                 for (int dy = -r; dy <= r; dy++)
                     for (int dx = -r; dx <= r; dx++)
@@ -204,19 +254,34 @@ namespace CritterCrafter
                         if (!_buckets.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var list)) continue;
                         foreach (var t in list)
                         {
-                            var before = pixels[t];
+                            var before = _raw[t];
                             var after = Blend(before, dab, c, _pos[t], _part[t]);
                             if (after == before) continue;
-                            pixels[t] = after;
-                            int x = t % size, y = t / size;
-                            if (x < minX) minX = x; if (y < minY) minY = y; if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+                            _raw[t] = after;
+                            int x = t % size, y = t / size, key = styled ? _chart[t] : 0;
+                            boxes[key] = boxes.TryGetValue(key, out var bx)
+                                ? new RectInt(Math.Min(bx.xMin, x), Math.Min(bx.yMin, y), 0, 0) { xMax = Math.Max(bx.xMax, x + 1), yMax = Math.Max(bx.yMax, y + 1) }
+                                : new RectInt(x, y, 1, 1);
                         }
                     }
-            if (maxX < 0) return false;
-            Dilate(minX - 4, minY - 4, maxX + 4, maxY + 4, 4);
-            minX = Math.Max(0, minX - 4); minY = Math.Max(0, minY - 4);
-            maxX = Math.Min(size - 1, maxX + 4); maxY = Math.Min(size - 1, maxY + 4);
-            dirty = new RectInt(minX, minY, maxX - minX + 1, maxY - minY + 1);
+            if (boxes.Count == 0) return false;
+            // styled pixels depend on a neighbourhood, so each box grows by the style's reach
+            int m = 4 + (styled ? StyleReach(model.style) : 0);
+            bool first = true;
+            foreach (var bx in boxes.Values)
+            {
+                int x0 = Math.Max(0, bx.xMin - m), y0 = Math.Max(0, bx.yMin - m);
+                int x1 = Math.Min(size, bx.xMax + m), y1 = Math.Min(size, bx.yMax + m);
+                var rect = new RectInt(x0, y0, x1 - x0, y1 - y0);
+                Finish(model, rect);
+                if (first) { dirty = rect; first = false; }
+                else
+                {
+                    int ux0 = Math.Min(dirty.xMin, rect.xMin), uy0 = Math.Min(dirty.yMin, rect.yMin);
+                    int ux1 = Math.Max(dirty.xMax, rect.xMax), uy1 = Math.Max(dirty.yMax, rect.yMax);
+                    dirty = new RectInt(ux0, uy0, ux1 - ux0, uy1 - uy0);
+                }
+            }
             return true;
         }
 

@@ -11,14 +11,14 @@ def load(path):
         elif p[0]=='f':
             F.append([int(x.split('/')[0])-1 for x in p[1:4]])
     return np.array(V),np.array(VT) if VT else None,np.array(F)
-def render(V,VT,F,tex,yaw,pitch,W=420):
-    c=V.mean(0); V=V-c
+def render(V,VT,F,tex,yaw,pitch,W=420,img=None,zb=None,center=None,scale=None,flat=None,shade_on=True):
+    c=V.mean(0) if center is None else center; V=V-c
     cy,sy=np.cos(yaw),np.sin(yaw); cp,sp=np.cos(pitch),np.sin(pitch)
     R=np.array([[cy,0,sy],[0,1,0],[-sy,0,cy]]); P=np.array([[1,0,0],[0,cp,-sp],[0,sp,cp]])
     X=V@R.T@P.T
-    s=W*0.42/np.abs(X[:,:2]).max()
+    s=W*0.42/np.abs(X[:,:2]).max() if scale is None else scale
     sx=X[:,0]*s+W/2; syy=W/2-X[:,1]*s; z=X[:,2]
-    img=np.full((W,W,3),40.0); zb=np.full((W,W),-1e9)
+    if img is None: img=np.full((W,W,3),40.0); zb=np.full((W,W),-1e9)
     tri=X[F]; n=np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0]); n/=np.linalg.norm(n,axis=1,keepdims=True)+1e-12
     light=np.array([0.4,0.6,0.7]); light/=np.linalg.norm(light)
     for fi,f in enumerate(F):
@@ -40,18 +40,30 @@ def render(V,VT,F,tex,yaw,pitch,W=420):
         upd=zz>zb[iy,ix]
         iy,ix,zz=iy[upd],ix[upd],zz[upd]
         zb[iy,ix]=zz
-        shade=0.35+0.65*max(0,n[fi]@light)
-        if tex is not None and VT is not None:
+        shade=0.35+0.65*max(0,n[fi]@light) if shade_on else 1.0
+        if flat is not None: col=np.array(flat,float)
+        elif tex is not None and VT is not None:
             uv=(a[m][upd,None]*VT[f[0]]+b[m][upd,None]*VT[f[1]]+cc[m][upd,None]*VT[f[2]])
             H,Wt=tex.shape[:2]
             tx=np.clip((uv[:,0]*Wt).astype(int),0,Wt-1); ty=np.clip(((1-uv[:,1])*H).astype(int),0,H-1)
             col=tex[ty,tx,:3]
         else: col=np.array([200,200,200])
         img[iy,ix]=col*shade
-    return img.clip(0,255).astype(np.uint8)
-obj=sys.argv[1]; texp=sys.argv[2] if len(sys.argv)>2 and sys.argv[2]!='-' else None; out=sys.argv[3]
+    return img,zb,c,s
+# usage: render_obj.py mesh.obj texture|- out.png [outline_hull.obj] [--flat] [--big]
+args=[x for x in sys.argv[1:] if not x.startswith('--')]
+flat_light='--flat' in sys.argv  # unlit, as a painted texture is usually shown
+obj=args[0]; texp=args[1] if len(args)>1 and args[1]!='-' else None; out=args[2]
+hullp=args[3] if len(args)>3 else None
 V,VT,F=load(obj); tex=np.array(Image.open(texp).convert('RGB')).astype(float) if texp else None
-views=[(np.radians(a),np.radians(p)) for a,p in [(35,20),(-60,15),(180,10),(90,-5)]]
-imgs=[render(V,VT,F,tex,a,p) for a,p in views]
+H=load(hullp) if hullp else None
+big='--big' in sys.argv  # one large three-quarter view
+views=[(np.radians(a),np.radians(p)) for a,p in ([(35,20)] if big else [(35,20),(-60,15),(180,10),(90,-5)])]
+imgs=[]
+for a,p in views:
+    Wd=900 if big else 420
+    img,zb,c,sc=render(V,VT,F,tex,a,p,W=Wd,shade_on=not flat_light)
+    if H is not None: img,zb,_,_=render(H[0],None,H[2],None,a,p,W=Wd,img=img,zb=zb,center=c,scale=sc,flat=(18,15,15),shade_on=False)
+    imgs.append(img.clip(0,255).astype(np.uint8))
 Image.fromarray(np.concatenate(imgs,1)).save(out)
 print('saved',out)

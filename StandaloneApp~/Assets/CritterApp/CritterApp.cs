@@ -1,0 +1,530 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+namespace CritterCrafter.App
+{
+    /// <summary>
+    /// Critter Crafter as a desktop app. The same six steps as the Unity tool (build, sculpt, skeleton,
+    /// animate, paint, export) on the same core, with a runtime IMGUI interface, its own camera and handles,
+    /// .critter files and glTF / OBJ export. It boots itself, so the scene can be empty.
+    /// </summary>
+    public partial class CritterApp : MonoBehaviour
+    {
+        enum Step { Build, Sculpt, Skeleton, Animate, Paint, Export }
+        static readonly string[] StepNames = { "build", "sculpt", "skeleton", "animate", "paint", "export" };
+
+        const float TopBarH = 40f, StepsH = 30f, FooterH = 26f;
+        float PanelW => Mathf.Clamp(Ui.Width * 0.3f, 330f, 420f);
+
+        CritterModel M;
+        string _path;                 // .critter file, null until saved
+        string _name = "Untitled critter";
+        bool _dirty;
+
+        CritterPreview _preview;
+        readonly Viewport _vp = new Viewport();
+        readonly Gizmo _gizmo = new Gizmo();
+        readonly ColorPicker _picker = new ColorPicker();
+        Gizmo.Mode _gizmoMode = Gizmo.Mode.Move;
+        Step _step;
+        Vector2 _scroll;
+        bool _needsFinalBuild;
+        bool _framePending = true;
+        bool _quitConfirmed;
+
+        List<int> selShapes = new List<int>();
+        int selEye = -1, selBone = -1, selSpline = -1;
+        bool symmetry = true;
+
+        string _toast; float _toastUntil; bool _toastBad;
+
+        ShapeNode SelectedShape => selShapes.Count > 0 ? M.FindShape(selShapes[0]) : null;
+        EyeNode SelectedEye => selEye >= 0 ? M.FindEye(selEye) : null;
+        BoneNode SelectedBone => selBone >= 0 ? M.FindBone(selBone) : null;
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void Boot()
+        {
+            if (FindObjectOfType<CritterApp>() == null) new GameObject("Critter Crafter").AddComponent<CritterApp>();
+        }
+
+        void Awake()
+        {
+            Application.targetFrameRate = 60;
+            QualitySettings.vSyncCount = 1;
+            var cam = Camera.main;
+            if (cam == null) { cam = new GameObject("Camera").AddComponent<Camera>(); cam.tag = "MainCamera"; }
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color32(226, 220, 210, 255);
+            cam.fieldOfView = 35f;
+            _vp.Cam = cam;
+            if (FindObjectOfType<Light>() == null)
+            {
+                var light = new GameObject("Light").AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.intensity = 1.0f;
+                light.color = new Color(1f, 0.97f, 0.92f);
+                light.shadows = LightShadows.None;
+                light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            }
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+            RenderSettings.ambientSkyColor = new Color(0.62f, 0.61f, 0.6f);
+            RenderSettings.ambientEquatorColor = new Color(0.5f, 0.48f, 0.45f);
+            RenderSettings.ambientGroundColor = new Color(0.35f, 0.32f, 0.3f);
+
+            // shipped materials, so the build keeps the shaders they use (see Editor/CritterAppBuild.cs)
+            CritterPreview.BodyMaterialTemplate = Resources.Load<Material>("CritterBody");
+            CritterPreview.InkMaterialTemplate = Resources.Load<Material>("CritterInk");
+            _preview = new CritterPreview { Flags = HideFlags.DontSave };
+            _grid = MakeGrid();
+            _preview.Rebuilt += OnRebuilt;
+
+            Ui.Scale = PlayerPrefs.HasKey("ui-scale") ? PlayerPrefs.GetFloat("ui-scale")
+                     : Mathf.Clamp(Mathf.Round((Screen.dpi > 0 ? Screen.dpi / 96f : 1f) * 4f) / 4f, 1f, 2f);
+            Files.EnsureFolders();
+            Application.wantsToQuit += () =>
+            {
+                if (!_dirty || _quitConfirmed) return true;
+                ConfirmDiscard(() => { _quitConfirmed = true; Application.Quit(); });
+                return false;
+            };
+            SetModel(SampleCritters.Blobby(), null, "Blobby");
+        }
+
+        void OnDestroy() => _preview?.Dispose();
+
+        GameObject _grid;
+
+        /// <summary>A 20 x 20 line grid (a real mesh, so the creature hides it properly).</summary>
+        static GameObject MakeGrid()
+        {
+            var verts = new List<Vector3>(); var idx = new List<int>();
+            for (int i = -10; i <= 10; i++)
+            {
+                verts.Add(new Vector3(i, 0, -10)); verts.Add(new Vector3(i, 0, 10));
+                verts.Add(new Vector3(-10, 0, i)); verts.Add(new Vector3(10, 0, i));
+            }
+            for (int i = 0; i < verts.Count; i++) idx.Add(i);
+            var mesh = new Mesh { name = "Grid" };
+            mesh.SetVertices(verts);
+            mesh.SetIndices(idx, MeshTopology.Lines, 0);
+            var go = new GameObject("Grid");
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = CritterPreview.CreateInkMaterial(new Color32(196, 187, 174, 255));
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return go;
+        }
+
+        // ------------------------------------------------------------------ model & undo
+
+        readonly List<CritterModel> _undo = new List<CritterModel>(), _redo = new List<CritterModel>();
+        string _lastRecord; bool _coalesce;
+
+        void SetModel(CritterModel m, string path, string name)
+        {
+            _picker.Close();
+            M = m; _path = path; _name = name; _dirty = false;
+            M.EnsureRootBone();
+            _undo.Clear(); _redo.Clear();
+            selShapes.Clear(); selEye = selBone = selSpline = -1;
+            _anim = null; _clipIndex = 0; _time = 0; _playing = false;
+            _paintParts.Clear();
+            _framePending = true;
+            Rebuild(false);
+        }
+
+        /// <summary>Stores an undo step before a change. Repeats while one drag or edit goes on are merged.</summary>
+        void Record(string what)
+        {
+            _dirty = true;
+            if (_coalesce && what == _lastRecord) return;
+            _undo.Add(M.Clone());
+            if (_undo.Count > 120) _undo.RemoveAt(0);
+            _redo.Clear();
+            _lastRecord = what; _coalesce = true;
+        }
+
+        void Undo() => Restore(_undo, _redo);
+        void Redo() => Restore(_redo, _undo);
+
+        void Restore(List<CritterModel> from, List<CritterModel> to)
+        {
+            if (from.Count == 0) return;
+            _picker.Close();
+            to.Add(M.Clone());
+            M = from[from.Count - 1];
+            from.RemoveAt(from.Count - 1);
+            _coalesce = false; _dirty = true;
+            selShapes.RemoveAll(id => M.FindShape(id) == null);
+            if (SelectedEye == null) selEye = -1;
+            if (SelectedBone == null) selBone = -1;
+            _anim = null;
+            Rebuild(false);
+        }
+
+        void Changed(bool draft = false)
+        {
+            _dirty = true;
+            Rebuild(draft);
+        }
+
+        void Rebuild(bool draft)
+        {
+            _preview.Request(M, draft);
+            if (draft) _needsFinalBuild = true;
+        }
+
+        bool Dragging => GUIUtility.hotControl != 0 || _gizmo.Dragging || _strokeActive;
+
+        Bounds _meshBounds;
+
+        void OnRebuilt()
+        {
+            var built = _preview.Current?.mesh;
+            if (built != null && built.VertexCount > 0)
+            {
+                _meshBounds = built.ComputeBounds();
+                // the floor grid sits under the creature and grows with it
+                float size = Mathf.Max(_meshBounds.size.x, _meshBounds.size.z) * 2.5f;
+                float step = Mathf.Pow(10f, Mathf.Floor(Mathf.Log10(Mathf.Max(size, 0.01f)))) * 0.1f;
+                _grid.transform.position = new Vector3(_meshBounds.center.x, _meshBounds.min.y, _meshBounds.center.z);
+                _grid.transform.localScale = Vector3.one * (step * Mathf.Ceil(size / step / 2f) * 2f / 20f);
+            }
+            if (_framePending && _preview.Current?.mesh?.VertexCount > 0)
+            {
+                _framePending = false;
+                FrameCreature();
+            }
+            if (_step == Step.Animate) ApplyCurrentPose();
+        }
+
+        void FrameCreature()
+        {
+            var mesh = _preview.Current?.mesh;
+            if (mesh == null || mesh.VertexCount == 0) return;
+            _vp.Frame(mesh.ComputeBounds());
+        }
+
+        void Toast(string text, bool bad = false)
+        {
+            _toast = text; _toastBad = bad; _toastUntil = Time.unscaledTime + (bad ? 8f : 5f);
+            if (bad) Debug.LogWarning(text);
+        }
+
+        // ------------------------------------------------------------------ loop
+
+        void Update()
+        {
+            _preview.Tick();
+            if (_needsFinalBuild && !Dragging)
+            {
+                _needsFinalBuild = false;
+                Rebuild(false);
+            }
+            if (_step == Step.Animate) AnimateTick();
+            else if (_posed) { _preview.ApplyPose(null, null); _posed = false; }
+            _vp.Area = new Rect(PanelW, TopBarH, Mathf.Max(10, Ui.Width - PanelW), Mathf.Max(10, Ui.Height - TopBarH - FooterH));
+            _vp.Apply();
+        }
+
+        void OnGUI()
+        {
+            Ui.BeginFrame();
+            var e = Event.current;
+            if (e.type == EventType.MouseDown) _coalesce = false;
+
+            if (_dialog != null)
+            {
+                // a modal window takes all input; the app is only painted underneath
+                DrawFrame(false);
+                Ui.Rect(new Rect(0, 0, Ui.Width, Ui.Height), new Color(0.17f, 0.15f, 0.13f, 0.35f));
+                DrawDialog();
+                return;
+            }
+
+            _picker.OnGUI(true);
+            if (e.type == EventType.KeyDown && GUIUtility.keyboardControl == 0) Shortcuts(e);
+            var type = e.type;
+            try { DrawFrame(true); }
+            catch (ArgumentException) when (type != EventType.Layout && type != EventType.Repaint)
+            {
+                // A click changed what the panel shows (new selection, opened section...), so the rest of this
+                // pass no longer matches its layout. End the pass; the next frame lays out the new state.
+                GUIUtility.ExitGUI();
+            }
+            _picker.OnGUI(false);
+        }
+
+        void DrawFrame(bool interactive)
+        {
+            var top = new Rect(0, 0, Ui.Width, TopBarH);
+            var panel = new Rect(0, TopBarH, PanelW, Ui.Height - TopBarH);
+            DrawTopBar(top);
+            DrawViewport(interactive);
+            DrawPanel(panel);
+            DrawFooter(new Rect(PanelW, Ui.Height - FooterH, Ui.Width - PanelW, FooterH));
+        }
+
+        void Shortcuts(Event e)
+        {
+            bool mod = e.control || e.command;
+            switch (e.keyCode)
+            {
+                case KeyCode.Z when mod && e.shift: Redo(); break;
+                case KeyCode.Z when mod: Undo(); break;
+                case KeyCode.Y when mod: Redo(); break;
+                case KeyCode.S when mod: Save(e.shift); break;
+                case KeyCode.O when mod: OpenDialog(DialogKind.Open); break;
+                case KeyCode.N when mod: ConfirmDiscard(() => NewCritter(false)); break;
+                case KeyCode.D when mod && _step == Step.Build: DuplicateSelection(); break;
+                case KeyCode.Delete when _step == Step.Build:
+                case KeyCode.Backspace when _step == Step.Build: DeleteSelection(); break;
+                case KeyCode.W: _gizmoMode = Gizmo.Mode.Move; break;
+                case KeyCode.E: _gizmoMode = Gizmo.Mode.Rotate; break;
+                case KeyCode.R: _gizmoMode = Gizmo.Mode.Scale; break;
+                case KeyCode.F: FrameCreature(); break;
+                case KeyCode.Escape: _placing = null; break;
+                case KeyCode.LeftBracket: ScaleBrush(0.85f); break;
+                case KeyCode.RightBracket: ScaleBrush(1.18f); break;
+                case KeyCode.Space when _step == Step.Animate: TogglePlay(); break;
+                default:
+                    if (e.keyCode >= KeyCode.Alpha1 && e.keyCode <= KeyCode.Alpha6 && !mod) GoTo((Step)(e.keyCode - KeyCode.Alpha1));
+                    else return;
+                    break;
+            }
+            e.Use();
+        }
+
+        void ScaleBrush(float f)
+        {
+            if (_step == Step.Sculpt) _brushRadius = Mathf.Clamp(_brushRadius * f, 0.01f, 1f);
+            if (_step == Step.Paint) _paintRadius = Mathf.Clamp(_paintRadius * f, 0.005f, 0.5f);
+        }
+
+        void GoTo(Step s)
+        {
+            if (s == _step) return;
+            _placing = null; _playing = false;
+            if (_step == Step.Animate) { _preview.ApplyPose(null, null); _posed = false; }
+            _step = s;
+            if (s == Step.Animate) { EnsureAnimState(); SamplePose(); ApplyCurrentPose(); }
+            _scroll = Vector2.zero;
+        }
+
+        // ------------------------------------------------------------------ frame
+
+        void DrawTopBar(Rect r)
+        {
+            Ui.Rect(r, Ui.Paper);
+            Ui.Rect(new Rect(r.x, r.yMax - 2, r.width, 2), Ui.Clay);
+            GUI.Label(new Rect(14, 9, 140, 22), "critter crafter", Ui.Title);
+            GUI.Label(new Rect(150, 11, 300, 20), "/  " + _name + (_dirty ? "  *" : ""), Ui.MutedLabel);
+
+            GUILayout.BeginArea(new Rect(r.x + 460, r.y + 6, r.width - 470, 28));
+            GUILayout.BeginHorizontal();
+            GUILayout.FlexibleSpace();
+            if (Ui.Btn("new")) ConfirmDiscard(() => NewCritter(false));
+            if (Ui.Btn("open")) OpenDialog(DialogKind.Open);
+            if (Ui.Btn("save")) Save(false);
+            if (Ui.Btn("save as")) Save(true);
+            GUILayout.Space(12);
+            GUI.enabled &= _undo.Count > 0;
+            if (Ui.Btn("undo")) Undo();
+            GUI.enabled = true;
+            GUI.enabled &= _redo.Count > 0;
+            if (Ui.Btn("redo")) Redo();
+            GUI.enabled = true;
+            GUILayout.Space(12);
+            if (Ui.Btn(Mathf.Approximately(Ui.Scale, 1f) ? "ui 1x" : $"ui {Ui.Scale:0.##}x"))
+            {
+                Ui.Scale = Ui.Scale >= 2f ? 1f : Ui.Scale + 0.25f;
+                PlayerPrefs.SetFloat("ui-scale", Ui.Scale);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
+        }
+
+        void DrawPanel(Rect r)
+        {
+            Ui.Rect(r, Ui.Panel);
+            Ui.Rect(new Rect(r.xMax - 1, r.y, 1, r.height), Ui.Rule);
+            var steps = new Rect(r.x + 12, r.y + 4, r.width - 24, StepsH);
+            int s = Ui.Steps(steps, (int)_step, StepNames);
+            if (s != (int)_step) GoTo((Step)s);
+
+            var body = new Rect(r.x, steps.yMax + 4, r.width - 1, r.height - StepsH - 8);
+            _panelOrigin = body.position;
+            GUILayout.BeginArea(body);
+            _scroll = GUILayout.BeginScrollView(_scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
+            GUILayout.BeginHorizontal();
+            GUILayout.Space(12);
+            GUILayout.BeginVertical(GUILayout.Width(body.width - 24 - 14));
+            switch (_step)
+            {
+                case Step.Build: DrawBuild(); break;
+                case Step.Sculpt: DrawSculpt(); break;
+                case Step.Skeleton: DrawSkeleton(); break;
+                case Step.Animate: DrawAnimate(); break;
+                case Step.Paint: DrawPaint(); break;
+                case Step.Export: DrawExport(); break;
+            }
+            GUILayout.Space(20);
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        float ContentWidth => PanelW - 24 - 14;
+        Vector2 _panelOrigin;
+
+        void DrawFooter(Rect r)
+        {
+            Ui.Rect(r, Ui.Paper);
+            Ui.Rect(new Rect(r.x, r.y, r.width, 1), Ui.Rule);
+            string status = _preview.Busy ? "building..." : _preview.Status;
+            if (_preview.Busy)
+            {
+                float a = 0.35f + 0.65f * Mathf.Abs(Mathf.Sin(Time.unscaledTime * 4f));
+                Ui.Rect(new Rect(r.x + 10, r.y + 11, 5, 5), new Color(Ui.Clay.r, Ui.Clay.g, Ui.Clay.b, a));
+            }
+            GUI.Label(new Rect(r.x + 20, r.y + 4, r.width * 0.45f, 20), status, Ui.MutedLabel);
+            string hint = ViewHint();
+            var hc = new GUIContent(hint);
+            float hw = Ui.MutedLabel.CalcSize(hc).x;
+            GUI.Label(new Rect(r.xMax - hw - 10, r.y + 4, hw, 20), hc, Ui.MutedLabel);
+
+            if (_toast != null && Time.unscaledTime < _toastUntil)
+            {
+                var c = new GUIContent(_toast);
+                var size = Ui.Label.CalcSize(c);
+                var tr = new Rect(r.x + (r.width - size.x) * 0.5f - 12, r.y - 40, size.x + 24, 30);
+                Ui.Rect(tr, _toastBad ? Ui.Cut : Ui.Ink);
+                var st = new GUIStyle(Ui.Label) { alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+                GUI.Label(tr, c, st);
+                if (Ui.Clicked(tr)) _toastUntil = 0;
+            }
+        }
+
+        string ViewHint()
+        {
+            switch (_step)
+            {
+                case Step.Build: return _placing != null ? "click the creature to place  ·  esc cancels" : "w move  e rotate  r scale  ·  right-drag turn  ·  wheel zoom  ·  f frame";
+                case Step.Sculpt: return "drag on the creature  ·  [ ] brush size  ·  right-drag turn";
+                case Step.Skeleton: return "click a bone dot  ·  drag the arrows to move it";
+                case Step.Animate: return "click a bone dot, drag the rings to pose  ·  space plays";
+                case Step.Paint: return _paintTool == PaintTool.Fill ? "click a part to fill  ·  shift-click fills all" : "drag to paint  ·  ctrl-click picks parts  ·  [ ] size";
+                default: return "right-drag turn  ·  middle-drag pan  ·  wheel zoom";
+            }
+        }
+
+        // ------------------------------------------------------------------ viewport
+
+        void DrawViewport(bool interactive)
+        {
+            var e = Event.current;
+            var area = _vp.Area;
+            if (_vp.Cam == null) return;
+            if (!interactive) { DrawOverlays(false); return; }
+            bool over = area.Contains(e.mousePosition) && !(_picker.IsOpen && _picker.Rect.Contains(e.mousePosition));
+            if (over && e.type == EventType.MouseDown) GUIUtility.keyboardControl = 0; // leave text boxes so shortcuts work
+            // tools first (they use the left button), then the camera
+            if (over || e.type == EventType.Repaint || e.type == EventType.Layout || Dragging || e.rawType == EventType.MouseUp)
+                DrawOverlays(true);
+            if (e.type != EventType.Used) _vp.HandleInput();
+        }
+
+        void DrawOverlays(bool input)
+        {
+            if (!input && Event.current.type != EventType.Repaint) return;
+            switch (_step)
+            {
+                case Step.Build: BuildView(); break;
+                case Step.Sculpt: SculptView(); break;
+                case Step.Skeleton: SkeletonView(); break;
+                case Step.Animate: AnimateView(); break;
+                case Step.Paint: PaintView(); break;
+            }
+        }
+
+        bool RaycastCreature(Vector2 gui, out MeshHit hit)
+        {
+            hit = default;
+            var mesh = _preview.Current?.mesh;
+            if (mesh == null || mesh.VertexCount == 0 || !_vp.Area.Contains(gui)) return false;
+            return MeshRaycaster.Raycast(mesh, _vp.RayAt(gui), out hit);
+        }
+
+        bool LeftDownInView(Event e) => e.type == EventType.MouseDown && e.button == 0 && !e.alt && _vp.Area.Contains(e.mousePosition);
+
+        string PartName(int partId)
+        {
+            if (partId >= CritterModel.EyePartOffset) return M.FindEye(partId - CritterModel.EyePartOffset)?.name ?? "?";
+            return M.FindShape(partId)?.name ?? "?";
+        }
+
+        // ------------------------------------------------------------------ colour helper
+
+        /// <summary>A colour row that opens the picker; <paramref name="set"/> gets the chosen colour.</summary>
+        void ColorField(string label, Color c, string undoLabel, Action<Color> set, bool rebuild = true)
+        {
+            if (!Ui.ColorRow(label, c, out var swatch)) return;
+            // the swatch rect is in the panel's scrolled coordinates
+            var anchor = new Rect(swatch.position + _panelOrigin - _scroll, swatch.size);
+            _picker.Open(anchor, c, (col, final) =>
+            {
+                Record(undoLabel);
+                set(col);
+                if (rebuild) Changed(!final);
+            });
+        }
+
+        // ------------------------------------------------------------------ new / open / save
+
+        void NewCritter(bool sample)
+        {
+            if (sample) { SetModel(SampleCritters.Blobby(), null, "Blobby"); return; }
+            var m = new CritterModel();
+            m.EnsureRootBone();
+            var body = ShapeLibrary.NewShape(m, ShapeType.Egg, "Body");
+            body.position = new Vector3(0, 0.5f, 0); body.scale = new Vector3(0.5f, 0.6f, 0.5f);
+            m.shapes.Add(body);
+            SetModel(m, null, "Untitled critter");
+        }
+
+        void Save(bool askName)
+        {
+            if (_path == null || askName) { OpenDialog(DialogKind.Save); return; }
+            try
+            {
+                File.WriteAllText(_path, CritterFile.ToJson(M));
+                _dirty = false;
+                Toast("saved " + Path.GetFileName(_path));
+            }
+            catch (Exception ex) { Toast("could not save: " + ex.Message, true); }
+        }
+
+        void SaveAs(string fileName)
+        {
+            _path = Files.InFolder(Files.Creatures, fileName, CritterFile.Extension);
+            _name = Path.GetFileNameWithoutExtension(_path);
+            Save(false);
+        }
+
+        void Open(string path)
+        {
+            try
+            {
+                var m = CritterFile.FromJson(File.ReadAllText(path));
+                SetModel(m, path, Path.GetFileNameWithoutExtension(path));
+                Toast("opened " + Path.GetFileName(path));
+            }
+            catch (Exception ex) { Toast("could not open: " + ex.Message, true); }
+        }
+    }
+}

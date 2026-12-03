@@ -89,6 +89,33 @@ namespace CritterCrafter.EditorTools
             smr.sharedMesh = mesh; smr.sharedMaterial = mat; smr.bones = bones; smr.rootBone = bones[0];
             smr.localBounds = ToRootSpace(mesh.bounds, bones[0]);
 
+            // Ink outline: a second skinned mesh (inverted hull) with a flat unlit material
+            var outlineMesh = build.CreateOutlineMesh(o.name + "_Outline");
+            var outlinePath = $"{dir}/{o.name}_Outline.asset";
+            var outlineMatPath = $"{dir}/{o.name}_Outline.mat";
+            if (outlineMesh != null)
+            {
+                outlineMesh.UploadMeshData(false);
+                AssetDatabase.DeleteAsset(outlinePath);
+                AssetDatabase.CreateAsset(outlineMesh, outlinePath);
+                var inkMat = AssetDatabase.LoadAssetAtPath<Material>(outlineMatPath);
+                if (inkMat == null)
+                {
+                    inkMat = CritterPreview.CreateInkMaterial(snapshot.style.inkColor);
+                    inkMat.hideFlags = HideFlags.None;
+                    AssetDatabase.CreateAsset(inkMat, outlineMatPath);
+                }
+                CritterPreview.SetInkColor(inkMat, snapshot.style.inkColor);
+                EditorUtility.SetDirty(inkMat);
+                var outlineGo = new GameObject("Outline");
+                outlineGo.transform.SetParent(root.transform, false);
+                var osmr = outlineGo.AddComponent<SkinnedMeshRenderer>();
+                osmr.sharedMesh = outlineMesh; osmr.sharedMaterial = inkMat; osmr.bones = bones; osmr.rootBone = bones[0];
+                osmr.localBounds = smr.localBounds;
+                osmr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            else AssetDatabase.DeleteAsset(outlinePath);
+
             // Blinking
             if (o.blink && snapshot.blink.enabled && snapshot.eyes.Count > 0)
             {
@@ -197,6 +224,21 @@ namespace CritterCrafter.EditorTools
             var tex = build.CreateTexture(baseName);
             File.WriteAllBytes(Path.Combine(dir, baseName + ".png"), tex.EncodeToPNG());
             UnityEngine.Object.DestroyImmediate(tex);
+            AssetDatabase.Refresh();
+        }
+
+        /// <summary>Writes a binary glTF 2.0 file: skinned mesh, texture, outline, every clip and a blink clip.</summary>
+        public static void ExportGlb(CritterModel model, ExportOptions o, string path)
+        {
+            var snapshot = model.Clone();
+            CritterBuild build;
+            try
+            {
+                EditorUtility.DisplayProgressBar("Critter Crafter", "Building mesh and texture...", 0.3f);
+                build = CritterBuild.Run(snapshot, (int)o.quality, o.textureSize, CancellationToken.None);
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+            File.WriteAllBytes(path, build.ToGlb(Path.GetFileNameWithoutExtension(path)));
             AssetDatabase.Refresh();
         }
 

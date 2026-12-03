@@ -1,0 +1,179 @@
+# Checks the package and builds the desktop app for Windows, macOS and Linux.
+#
+#   pull request  -> tests, then builds, published as a pre-release named "PR #<n>" (replaced on every push)
+#   push to main  -> tests, then builds, published as the release v<package.json version>
+#   manual run    -> tests and builds (artifacts only)
+#
+# Unity builds need three repository secrets (Settings > Secrets and variables > Actions):
+#   UNITY_LICENSE   the contents of your Unity .ulf licence file
+#   UNITY_EMAIL     your Unity ID e-mail
+#   UNITY_PASSWORD  your Unity ID password
+# Without them (and on pull requests from forks, which can't see secrets) only the tests run.
+
+name: Build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Compile check and headless tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Fetch Unity reference assemblies
+        # UnityEngine.dll / UnityEditor.dll reference assemblies from NuGet, so no Unity install is needed here.
+        run: |
+          mkdir -p "$RUNNER_TEMP/unity-sdk"
+          curl -fsSL -o "$RUNNER_TEMP/unity-sdk.nupkg" https://www.nuget.org/api/v2/package/Unity3D.SDK/2021.1.14.1
+          unzip -q "$RUNNER_TEMP/unity-sdk.nupkg" -d "$RUNNER_TEMP/unity-sdk"
+          ls "$RUNNER_TEMP/unity-sdk/lib"
+          echo "UNITY_LIB=$RUNNER_TEMP/unity-sdk/lib" >> "$GITHUB_ENV"
+
+      - name: Compile runtime, editor and app code
+        run: dotnet build "Tools~/CompileCheck" -p:UnityLib="$UNITY_LIB"
+
+      - name: Run core tests
+        run: dotnet run -c Release --project "Tools~/CoreTests" -p:UnityLib="$UNITY_LIB" -- "$RUNNER_TEMP/test-out"
+
+      - name: Validate exported glTF
+        run: |
+          pip install --quiet numpy pillow
+          python3 "Tools~/check_glb.py" "$RUNNER_TEMP/test-out/critter.glb" "$RUNNER_TEMP/test-out/critter-glb.png"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: ${{ runner.temp }}/test-out
+          if-no-files-found: ignore
+
+  licence:
+    name: Unity licence available?
+    runs-on: ubuntu-latest
+    outputs:
+      ok: ${{ steps.check.outputs.ok }}
+    steps:
+      - id: check
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        run: |
+          if [ -n "$UNITY_LICENSE" ] && [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::UNITY_LICENSE, UNITY_EMAIL or UNITY_PASSWORD is not set, so the app builds are skipped."
+          fi
+
+  build:
+    name: Build ${{ matrix.name }}
+    needs: [tests, licence]
+    if: needs.licence.outputs.ok == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, targetPlatform: StandaloneWindows64 }
+          - { name: macOS, targetPlatform: StandaloneOSX }
+          - { name: Linux, targetPlatform: StandaloneLinux64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: StandaloneApp~/Library
+          key: Library-${{ matrix.targetPlatform }}-${{ hashFiles('StandaloneApp~/Packages/manifest.json', 'StandaloneApp~/ProjectSettings/ProjectVersion.txt') }}
+          restore-keys: Library-${{ matrix.targetPlatform }}-
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: StandaloneApp~
+          targetPlatform: ${{ matrix.targetPlatform }}
+          buildName: CritterCrafter
+          buildMethod: CritterCrafter.App.EditorTools.CritterAppBuild.BuildForCI
+
+      - name: Zip
+        run: |
+          version=$(jq -r .version package.json)
+          cd "build/${{ matrix.targetPlatform }}"
+          zip -qr -y "$GITHUB_WORKSPACE/CritterCrafter-$version-${{ matrix.name }}.zip" .
+          ls -la "$GITHUB_WORKSPACE"/*.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CritterCrafter-${{ matrix.name }}
+          path: CritterCrafter-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    needs: build
+    # Fork pull requests get a read-only token, so they keep the artifacts only.
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: CritterCrafter-*
+          merge-multiple: true
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          version=$(jq -r .version package.json)
+          ls -la dist
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            tag="pr-$PR_NUMBER"
+            # One pre-release per pull request, rebuilt on every push.
+            gh release delete "$tag" --cleanup-tag --yes 2>/dev/null || true
+            gh release create "$tag" dist/*.zip --prerelease --target "$HEAD_SHA" \
+              --title "Critter Crafter $version (PR #$PR_NUMBER)" \
+              --notes "Test build of pull request #$PR_NUMBER: $PR_TITLE (commit $HEAD_SHA). Replaced on every push to the pull request."
+          else
+            tag="v$version"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" dist/*.zip --clobber
+            else
+              gh release create "$tag" dist/*.zip --target "$HEAD_SHA" --title "Critter Crafter $version" \
+                --notes "See CHANGELOG.md for what's new. The macOS build is not signed: right-click the app and choose Open the first time."
+            fi
+          fi

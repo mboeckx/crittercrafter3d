@@ -21,7 +21,7 @@ namespace CritterCrafter.EditorTools
         void DrawPaintTab()
         {
             Header("Paint");
-            _paintTool = (PaintTool)GUILayout.Toolbar((int)_paintTool, new[] { "Brush", "Fill" });
+            _paintTool = (PaintTool)Choice((int)_paintTool, "brush", "fill");
             _paintColor = EditorGUILayout.ColorField("Colour", _paintColor);
             if (_paintTool == PaintTool.Brush)
             {
@@ -33,10 +33,10 @@ namespace CritterCrafter.EditorTools
             else EditorGUILayout.LabelField("Click a part to fill it. Shift-click fills the whole creature.", EditorStyles.miniLabel);
 
             Header(_paintParts.Count == 0 ? "Paint on: all parts" : $"Paint on: {_paintParts.Count} selected part(s)");
-            EditorGUILayout.LabelField("Tick parts to restrict the brush to them (or Ctrl/Cmd-click parts in the Scene view).", EditorStyles.wordWrappedMiniLabel);
+            CritterStyles.Note("Tick parts to keep the brush on them, or Ctrl/Cmd-click parts in the Scene view.");
             foreach (var s in M.shapes.Where(x => x.IsAdditive && x.visible)) PartToggle(s.id, s.name);
-            foreach (var e in M.eyes.Where(x => x.visible)) PartToggle(e.id + CritterModel.EyePartOffset, "👁 " + e.name);
-            if (_paintParts.Count > 0 && GUILayout.Button("Clear part selection (paint everywhere)")) _paintParts.Clear();
+            foreach (var e in M.eyes.Where(x => x.visible)) PartToggle(e.id + CritterModel.EyePartOffset, e.name + "  (eye)");
+            if (_paintParts.Count > 0 && GUILayout.Button("clear part selection (paint everywhere)")) _paintParts.Clear();
 
             Header("Fill & clear");
             using (new EditorGUILayout.HorizontalScope())
@@ -45,19 +45,106 @@ namespace CritterCrafter.EditorTools
                 {
                     if (_paintParts.Count == 0) FillPart(-1); else foreach (var p in _paintParts.ToList()) FillPart(p);
                 }
-                if (GUILayout.Button("Clear all paint") && EditorUtility.DisplayDialog("Critter Crafter", "Remove all brush strokes and fills? Part base colours stay.", "Clear", "Cancel"))
+                if (GUILayout.Button("clear all paint") && EditorUtility.DisplayDialog("Critter Crafter", "Remove all brush strokes and fills? Part base colours stay.", "Clear", "Cancel"))
                 {
                     RecordUndo("Clear paint"); M.paint.dabs.Clear(); RebakeTexture();
                 }
             }
             EditorGUILayout.LabelField($"{M.paint.dabs.Count} strokes/fills stored", EditorStyles.miniLabel);
 
+            DrawStyleSection();
+
             Header("Texture");
             int idx = Mathf.Max(0, System.Array.IndexOf(TexSizes, M.paint.textureSize));
-            int nidx = EditorGUILayout.Popup("Texture size", idx, TexSizes.Select(t => t + " × " + t).ToArray());
+            int nidx = EditorGUILayout.Popup("Texture size", idx, TexSizes.Select(t => t + " x " + t).ToArray());
             if (nidx != idx) { RecordUndo("Texture size"); M.paint.textureSize = TexSizes[nidx]; Changed(); }
-            EditorGUILayout.HelpBox("Paint is stored in 3D on the parts, so you can keep editing shapes afterwards: the texture is re-baked automatically.", MessageType.None);
+            CritterStyles.Note("Paint sticks to the parts in 3D, so you can keep editing shapes; the texture is re-baked for you.");
         }
+
+        // ------------------------------------------------------------------ style
+
+        void DrawStyleSection()
+        {
+            var st = M.style ?? (M.style = new StyleSettings());
+            Header("Look");
+            CritterStyles.Note("A hand-made finish on top of your paint: watercolour washes, ink lines and an outline. " +
+                               "Your paint is kept as it is, so you can switch any of it off again.");
+
+            int look = Choice(st.watercolor ? 1 : 0, "plain colour", "watercolour");
+            if (look != (st.watercolor ? 1 : 0)) { RecordUndo("Watercolour"); st.watercolor = look == 1; StyleChanged(); }
+            if (st.watercolor)
+            {
+                StyleSlider("Thin washes", "How far the colours thin out so the paper shows through", ref st.wash);
+                StyleSlider("Bleed", "Soft, ragged borders where colours run into each other", ref st.bleed);
+                StyleSlider("Pooled edges", "Pigment collecting into darker rims where colours meet", ref st.edgeDarkening);
+                StyleSlider("Painted shading", "A darker wash on the side away from the light and in folds; paper left white on top", ref st.paintedShading);
+                StyleSlider("Blotchiness", "Uneven, blotchy washes", ref st.unevenness);
+                StyleSlider("Grain", "Pigment grain and paper texture", ref st.granulation);
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    EditorGUI.BeginChangeCheck();
+                    var paper = EditorGUILayout.ColorField(new GUIContent("Paper"), st.paperColor, false, false, false);
+                    if (EditorGUI.EndChangeCheck()) { RecordUndo("Paper colour"); st.paperColor = paper; StyleChanged(); }
+                    if (GUILayout.Button(new GUIContent("reshuffle", "Same settings, different blotches and brush marks"), GUILayout.Width(80)))
+                    { RecordUndo("Reshuffle"); st.seed++; StyleChanged(); }
+                }
+            }
+
+            GUILayout.Space(6);
+            EditorGUI.BeginChangeCheck();
+            bool lines = EditorGUILayout.ToggleLeft(new GUIContent("Ink lines on the texture", "Drawn into the texture, so they work in any shader and engine"), st.inkLines);
+            if (EditorGUI.EndChangeCheck()) { RecordUndo("Ink lines"); st.inkLines = lines; StyleChanged(); }
+            if (st.inkLines)
+            {
+                using (new EditorGUI.IndentLevelScope())
+                {
+                    StyleToggle("where colours meet", "Along hard-edged paint and fills", ref st.inkColorEdges);
+                    StyleToggle("around eyes and hard parts", "Eyes and parts joined with Hard blending", ref st.inkPartEdges);
+                    StyleToggle("in folds", "Creases where parts meet or the body folds", ref st.inkCreases);
+                    StyleSlider("Line width", null, ref st.inkWidth);
+                    StyleSlider("Brush weight", "Lines swell and thin like a brush pen", ref st.inkWobble);
+                }
+            }
+            EditorGUI.BeginChangeCheck();
+            bool outline = EditorGUILayout.ToggleLeft(new GUIContent("Outline around the silhouette",
+                "An extra mesh that draws the outer contour from every angle (inverted hull). Works in Built-in, URP and HDRP."), st.outline);
+            if (EditorGUI.EndChangeCheck()) { RecordUndo("Outline"); st.outline = outline; StyleChanged(); }
+            if (st.outline)
+                using (new EditorGUI.IndentLevelScope())
+                    StyleSlider("Outline width", null, ref st.outlineWidth);
+            if (st.inkLines || st.outline)
+            {
+                EditorGUI.BeginChangeCheck();
+                var ink = EditorGUILayout.ColorField(new GUIContent("Ink"), st.inkColor, false, false, false);
+                if (EditorGUI.EndChangeCheck()) { RecordUndo("Ink colour"); st.inkColor = ink; StyleChanged(); }
+            }
+
+            GUILayout.Space(4);
+            if (GUILayout.Button(new GUIContent("storybook preset", "Watercolour washes with painted shading, ink lines and a heavier outer outline")))
+            {
+                RecordUndo("Storybook preset");
+                int seed = st.seed;
+                M.style = new StyleSettings { watercolor = true, inkLines = true, outline = true, seed = seed };
+                StyleChanged();
+            }
+        }
+
+        void StyleSlider(string label, string tip, ref float value)
+        {
+            EditorGUI.BeginChangeCheck();
+            float v = EditorGUILayout.Slider(new GUIContent(label, tip), value, 0f, 1f);
+            if (EditorGUI.EndChangeCheck()) { RecordUndo(label); value = v; StyleChanged(); }
+        }
+
+        void StyleToggle(string label, string tip, ref bool value)
+        {
+            EditorGUI.BeginChangeCheck();
+            bool v = EditorGUILayout.ToggleLeft(new GUIContent(label, tip), value);
+            if (EditorGUI.EndChangeCheck()) { RecordUndo(label); value = v; StyleChanged(); }
+        }
+
+        /// <summary>Style edits re-bake in the background: a quick draft while a slider is dragged, full quality on release.</summary>
+        void StyleChanged() => Changed(Dragging);
 
         void PartToggle(int partId, string label)
         {

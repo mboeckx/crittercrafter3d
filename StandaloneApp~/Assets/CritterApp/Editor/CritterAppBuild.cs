@@ -1,0 +1,180 @@
+using System;
+using System.IO;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace CritterCrafter.App.EditorTools
+{
+    /// <summary>
+    /// Sets up and builds the desktop app. On first open it makes the (empty) scene the app boots from,
+    /// the two materials the app ships with, and the player settings. Builds go to Builds/&lt;platform&gt;.
+    /// From a terminal:
+    ///   Unity -batchmode -quit -projectPath StandaloneApp~ -executeMethod CritterCrafter.App.EditorTools.CritterAppBuild.BuildFromCommandLine -target win|mac|linux
+    /// </summary>
+    [InitializeOnLoad]
+    public static class CritterAppBuild
+    {
+        const string ScenePath = "Assets/CritterApp/App.unity";
+        const string ResourcesDir = "Assets/CritterApp/Resources";
+
+        static CritterAppBuild() => EditorApplication.delayCall += () => Setup(false);
+
+        [MenuItem("Critter Crafter App/Set up project")]
+        static void SetupMenu() => Setup(true);
+
+        public static void Setup(bool force)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode) return;
+            bool changed = false;
+            if (!Directory.Exists(ResourcesDir)) { Directory.CreateDirectory(ResourcesDir); AssetDatabase.Refresh(); }
+
+            if (force || AssetDatabase.LoadAssetAtPath<Material>(ResourcesDir + "/CritterBody.mat") == null)
+            {
+                AssetDatabase.CreateAsset(BodyMaterial(), ResourcesDir + "/CritterBody.mat");
+                changed = true;
+            }
+            if (force || AssetDatabase.LoadAssetAtPath<Material>(ResourcesDir + "/CritterInk.mat") == null)
+            {
+                AssetDatabase.CreateAsset(InkMaterial(), ResourcesDir + "/CritterInk.mat");
+                changed = true;
+            }
+
+            if (!File.Exists(ScenePath))
+            {
+                var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                EditorSceneManager.SaveScene(scene, ScenePath);
+                changed = true;
+            }
+            if (EditorBuildSettings.scenes.Length != 1 || EditorBuildSettings.scenes[0].path != ScenePath)
+            {
+                EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+                changed = true;
+            }
+
+            if (force || PlayerSettings.productName != "Critter Crafter")
+            {
+                PlayerSettings.productName = "Critter Crafter";
+                PlayerSettings.companyName = "Critter Crafter";
+                PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+                PlayerSettings.defaultScreenWidth = 1440;
+                PlayerSettings.defaultScreenHeight = 900;
+                PlayerSettings.resizableWindow = true;
+                PlayerSettings.runInBackground = true;
+                PlayerSettings.visibleInBackground = true;
+                PlayerSettings.allowFullscreenSwitch = true;
+                PlayerSettings.SplashScreen.showUnityLogo = false; // honoured on plans that allow it
+                PlayerSettings.SplashScreen.show = false;
+                changed = true;
+            }
+            if (changed)
+            {
+                AssetDatabase.SaveAssets();
+                Debug.Log("Critter Crafter App: project set up (scene, materials, player settings).");
+            }
+        }
+
+        static Material BodyMaterial()
+        {
+            var rp = GraphicsSettings.currentRenderPipeline;
+            Material m = rp != null && rp.defaultMaterial != null ? new Material(rp.defaultMaterial) : new Material(Shader.Find("Standard"));
+            m.name = "CritterBody";
+            m.color = Color.white;
+            if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.25f);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.25f);
+            return m;
+        }
+
+        static Material InkMaterial()
+        {
+            var rp = GraphicsSettings.currentRenderPipeline;
+            string n = rp != null ? rp.GetType().Name : "";
+            Shader sh = null;
+            if (n.Contains("Universal")) sh = Shader.Find("Universal Render Pipeline/Unlit");
+            else if (n.Contains("HDRenderPipeline") || n.Contains("HighDefinition")) sh = Shader.Find("HDRP/Unlit");
+            if (sh == null) sh = Shader.Find("Unlit/Color");
+            var m = new Material(sh) { name = "CritterInk" };
+            m.color = Color.black;
+            return m;
+        }
+
+        // ------------------------------------------------------------------ builds
+
+        [MenuItem("Critter Crafter App/Build for Windows")] static void BuildWin() => Build(BuildTarget.StandaloneWindows64);
+        [MenuItem("Critter Crafter App/Build for macOS")] static void BuildMac() => Build(BuildTarget.StandaloneOSX);
+        [MenuItem("Critter Crafter App/Build for Linux")] static void BuildLinux() => Build(BuildTarget.StandaloneLinux64);
+
+        public static bool Build(BuildTarget target)
+        {
+            Setup(false);
+            string dir, exe;
+            switch (target)
+            {
+                case BuildTarget.StandaloneWindows64: dir = "Builds/Windows"; exe = "Critter Crafter.exe"; break;
+                case BuildTarget.StandaloneOSX: dir = "Builds/macOS"; exe = "Critter Crafter.app"; break;
+                default: dir = "Builds/Linux"; exe = "CritterCrafter.x86_64"; break;
+            }
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = Path.Combine(dir, exe),
+                target = target,
+                options = BuildOptions.None,
+            });
+            bool ok = report.summary.result == BuildResult.Succeeded;
+            if (ok) Debug.Log($"Critter Crafter App: built {Path.Combine(dir, exe)} ({report.summary.totalSize / (1024 * 1024)} MB)");
+            else Debug.LogError($"Critter Crafter App: build for {target} failed ({report.summary.totalErrors} errors, see above). " +
+                                "If the platform is missing, add its Build Support module in Unity Hub.");
+            if (ok && !Application.isBatchMode) EditorUtility.RevealInFinder(dir);
+            return ok;
+        }
+
+        /// <summary>For batch mode: -target win|mac|linux (default: the platform Unity runs on).</summary>
+        public static void BuildFromCommandLine()
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "-target");
+            string t = i >= 0 && i + 1 < args.Length ? args[i + 1].ToLowerInvariant()
+                     : Application.platform == RuntimePlatform.OSXEditor ? "mac" : Application.platform == RuntimePlatform.LinuxEditor ? "linux" : "win";
+            var target = t.StartsWith("mac") || t == "osx" ? BuildTarget.StandaloneOSX : t.StartsWith("lin") ? BuildTarget.StandaloneLinux64 : BuildTarget.StandaloneWindows64;
+            EditorApplication.Exit(Build(target) ? 0 : 1);
+        }
+
+        /// <summary>
+        /// For GameCI's unity-builder (buildMethod). It passes -buildTarget and -customBuildPath; the player is
+        /// written exactly there so the action can pick it up.
+        /// </summary>
+        public static void BuildForCI()
+        {
+            var args = Environment.GetCommandLineArgs();
+            string Arg(string name)
+            {
+                int i = Array.IndexOf(args, name);
+                return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+            }
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            string t = Arg("-buildTarget");
+            if (!string.IsNullOrEmpty(t) && Enum.TryParse(t, true, out BuildTarget parsed)) target = parsed;
+            string path = Arg("-customBuildPath");
+            if (string.IsNullOrEmpty(path))
+                path = Path.Combine("Builds", target.ToString(), target == BuildTarget.StandaloneWindows64 ? "Critter Crafter.exe"
+                                                               : target == BuildTarget.StandaloneOSX ? "Critter Crafter.app" : "CritterCrafter.x86_64");
+
+            Setup(false);
+            AssetDatabase.Refresh();
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = path,
+                target = target,
+                options = BuildOptions.None,
+            });
+            bool ok = report.summary.result == BuildResult.Succeeded;
+            Console.WriteLine(ok ? $"Critter Crafter App: built {path}" : $"Critter Crafter App: build for {target} failed ({report.summary.totalErrors} errors)");
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+    }
+}

@@ -114,6 +114,54 @@ namespace CritterCrafter
             return new Vector3(Wrap360(e.x), Wrap360(e.y), Wrap360(e.z));
         }
 
+        /// <summary>Shortest rotation taking direction a onto direction b.</summary>
+        public static Quaternion FromTo(Vector3 a, Vector3 b)
+        {
+            a = Normalize(a); b = Normalize(b);
+            float d = Vector3.Dot(a, b);
+            if (d < -0.999999f)
+            {
+                var axis = Vector3.Cross(Vector3.right, a);
+                if (axis.sqrMagnitude < 1e-6f) axis = Vector3.Cross(Vector3.up, a);
+                return AxisAngle(axis, 180f);
+            }
+            var c = Vector3.Cross(a, b);
+            var q = new Quaternion(c.x, c.y, c.z, 1f + d);
+            float m = (float)System.Math.Sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+            return new Quaternion(q.x / m, q.y / m, q.z / m, q.w / m);
+        }
+
+        /// <summary>Rotation whose forward (+Z) is <paramref name="forward"/> and whose up is as close to <paramref name="up"/> as possible.</summary>
+        public static Quaternion LookRotation(Vector3 forward, Vector3 up)
+        {
+            var z = Normalize(forward);
+            if (z == Vector3.zero) return Quaternion.identity;
+            var x = Normalize(Vector3.Cross(up, z));
+            if (x == Vector3.zero) x = Normalize(Vector3.Cross(System.Math.Abs(z.x) < 0.9f ? Vector3.right : Vector3.forward, z));
+            var y = Vector3.Cross(z, x);
+            float m00 = x.x, m10 = x.y, m20 = x.z, m01 = y.x, m11 = y.y, m21 = y.z, m02 = z.x, m12 = z.y, m22 = z.z;
+            float tr = m00 + m11 + m22;
+            if (tr > 0f)
+            {
+                float s = Sqrt(tr + 1f) * 2f;
+                return new Quaternion((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25f * s);
+            }
+            if (m00 > m11 && m00 > m22)
+            {
+                float s = Sqrt(1f + m00 - m11 - m22) * 2f;
+                return new Quaternion(0.25f * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s);
+            }
+            if (m11 > m22)
+            {
+                float s = Sqrt(1f + m11 - m00 - m22) * 2f;
+                return new Quaternion((m01 + m10) / s, 0.25f * s, (m12 + m21) / s, (m02 - m20) / s);
+            }
+            {
+                float s = Sqrt(1f + m22 - m00 - m11) * 2f;
+                return new Quaternion((m02 + m20) / s, (m12 + m21) / s, 0.25f * s, (m10 - m01) / s);
+            }
+        }
+
         public static float Wrap360(float a) { a %= 360f; return a < 0 ? a + 360f : a; }
         public static float Wrap180(float a) { a = Wrap360(a); return a > 180f ? a - 360f : a; }
         public static Vector3 Wrap180(Vector3 e) => new Vector3(Wrap180(e.x), Wrap180(e.y), Wrap180(e.z));
