@@ -45,10 +45,19 @@ namespace CritterCrafter.App
         EyeNode SelectedEye => selEye >= 0 ? M.FindEye(selEye) : null;
         BoneNode SelectedBone => selBone >= 0 ? M.FindBone(selBone) : null;
 
+        static T FindAny<T>() where T : UnityEngine.Object
+        {
+#if UNITY_2022_2_OR_NEWER
+            return FindAnyObjectByType<T>();
+#else
+            return FindObjectOfType<T>();
+#endif
+        }
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
         {
-            if (FindObjectOfType<CritterApp>() == null) new GameObject("Critter Crafter").AddComponent<CritterApp>();
+            if (FindAny<CritterApp>() == null) new GameObject("Critter Crafter").AddComponent<CritterApp>();
         }
 
         void Awake()
@@ -61,7 +70,7 @@ namespace CritterCrafter.App
             cam.backgroundColor = new Color32(226, 220, 210, 255);
             cam.fieldOfView = 35f;
             _vp.Cam = cam;
-            if (FindObjectOfType<Light>() == null)
+            if (FindAny<Light>() == null)
             {
                 var light = new GameObject("Light").AddComponent<Light>();
                 light.type = LightType.Directional;

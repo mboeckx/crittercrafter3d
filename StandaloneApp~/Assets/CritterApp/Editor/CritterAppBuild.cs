@@ -79,8 +79,7 @@ namespace CritterCrafter.App.EditorTools
 
         static Material BodyMaterial()
         {
-            var rp = GraphicsSettings.currentRenderPipeline;
-            Material m = rp != null && rp.defaultMaterial != null ? new Material(rp.defaultMaterial) : new Material(Shader.Find("Standard"));
+            var m = new Material(CritterCrafter.CritterPreview.LitShader());
             m.name = "CritterBody";
             m.color = Color.white;
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.25f);
