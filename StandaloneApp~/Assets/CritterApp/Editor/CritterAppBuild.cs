@@ -142,5 +142,39 @@ namespace CritterCrafter.App.EditorTools
             var target = t.StartsWith("mac") || t == "osx" ? BuildTarget.StandaloneOSX : t.StartsWith("lin") ? BuildTarget.StandaloneLinux64 : BuildTarget.StandaloneWindows64;
             EditorApplication.Exit(Build(target) ? 0 : 1);
         }
+
+        /// <summary>
+        /// For GameCI's unity-builder (buildMethod). It passes -buildTarget and -customBuildPath; the player is
+        /// written exactly there so the action can pick it up.
+        /// </summary>
+        public static void BuildForCI()
+        {
+            var args = Environment.GetCommandLineArgs();
+            string Arg(string name)
+            {
+                int i = Array.IndexOf(args, name);
+                return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+            }
+            var target = EditorUserBuildSettings.activeBuildTarget;
+            string t = Arg("-buildTarget");
+            if (!string.IsNullOrEmpty(t) && Enum.TryParse(t, true, out BuildTarget parsed)) target = parsed;
+            string path = Arg("-customBuildPath");
+            if (string.IsNullOrEmpty(path))
+                path = Path.Combine("Builds", target.ToString(), target == BuildTarget.StandaloneWindows64 ? "Critter Crafter.exe"
+                                                               : target == BuildTarget.StandaloneOSX ? "Critter Crafter.app" : "CritterCrafter.x86_64");
+
+            Setup(false);
+            AssetDatabase.Refresh();
+            var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = path,
+                target = target,
+                options = BuildOptions.None,
+            });
+            bool ok = report.summary.result == BuildResult.Succeeded;
+            Console.WriteLine(ok ? $"Critter Crafter App: built {path}" : $"Critter Crafter App: build for {target} failed ({report.summary.totalErrors} errors)");
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
     }
 }

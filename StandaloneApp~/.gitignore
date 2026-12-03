@@ -6,6 +6,7 @@
 /UserSettings/
 /MemoryCaptures/
 /Builds/
-/ProjectSettings/
+/ProjectSettings/*
+!/ProjectSettings/ProjectVersion.txt
 *.csproj
 *.sln

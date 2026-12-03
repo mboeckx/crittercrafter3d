@@ -130,3 +130,13 @@ python3 "Tools~/check_glb.py" critter.glb glb.png
 The compile check includes the standalone app's code in `StandaloneApp~/Assets/CritterApp`.
 
 Reference assemblies are available on NuGet, for example the `Unity3D.SDK` package (it contains `UnityEngine.dll` and `UnityEditor.dll`). Folders ending in `~` are ignored by Unity.
+
+### Continuous builds
+
+`.github/workflows/build.yml` runs on every pull request and every push to `main`:
+
+1. the compile check, the headless tests and the glTF check (no Unity needed);
+2. builds of the desktop app for Windows, macOS and Linux with [GameCI](https://game-ci.com) and Unity 2022.3 (the version in `StandaloneApp~/ProjectSettings/ProjectVersion.txt`);
+3. a GitHub release with the three zips: a pre-release `pr-<number>` for a pull request (replaced on each push), and `v<version>` from `package.json` for `main`.
+
+Steps 2 and 3 need three repository secrets, `UNITY_LICENSE` (the contents of your `.ulf` licence file), `UNITY_EMAIL` and `UNITY_PASSWORD`. Without them only step 1 runs. See GameCI's [activation guide](https://game-ci.com/docs/github/activation) for getting the licence file.
