@@ -207,15 +207,25 @@ namespace CritterCrafter
         public static Material CreateMaterial()
         {
             if (BodyMaterialTemplate != null) return new Material(BodyMaterialTemplate) { hideFlags = HideFlags.DontSave };
-            var rp = GraphicsSettings.currentRenderPipeline;
-            Material m = null;
-            if (rp != null && rp.defaultMaterial != null) m = new Material(rp.defaultMaterial);
-            if (m == null) { var sh = Shader.Find("Standard"); m = new Material(sh != null ? sh : Shader.Find("Diffuse")); }
+            var m = new Material(LitShader());
             m.color = Color.white;
             if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.25f);
             if (m.HasProperty("_Glossiness")) m.SetFloat("_Glossiness", 0.25f);
             m.hideFlags = HideFlags.DontSave;
             return m;
+        }
+
+        /// <summary>The standard lit shader of whichever render pipeline the project uses (Built-in, URP or HDRP).</summary>
+        public static Shader LitShader()
+        {
+            var rp = GraphicsSettings.currentRenderPipeline;
+            string rpName = rp != null ? rp.GetType().Name : "";
+            Shader sh = null;
+            if (rpName.Contains("Universal")) sh = Shader.Find("Universal Render Pipeline/Lit");
+            else if (rpName.Contains("HDRenderPipeline") || rpName.Contains("HighDefinition")) sh = Shader.Find("HDRP/Lit");
+            if (sh == null) sh = Shader.Find("Standard");
+            if (sh == null) sh = Shader.Find("Diffuse");
+            return sh;
         }
 
         /// <summary>

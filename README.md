@@ -12,7 +12,7 @@ There's no AI-generated art and no third-party art. Every shape is generated mat
 
 ## Install
 
-Requires Unity **2021.3 LTS or newer**. It works with the Built-in pipeline, URP and HDRP, because the preview uses the pipeline's default material.
+Requires Unity **2021.3 LTS or newer**. It works with the Built-in pipeline, URP and HDRP, because the preview picks the pipeline's own lit and unlit shaders.
 
 * **Package Manager → + → Add package from git URL…** and enter the repository URL (for example `https://github.com/mboeckx/crittercrafter3d.git`), **or**
 * copy the repository into your project's `Packages/` folder.
@@ -61,7 +61,7 @@ The same tool also runs as its own program on Windows, macOS and Linux, for peop
 
 It is a small Unity project in `StandaloneApp~/` that uses this package. You build it once with Unity, and the result runs without Unity installed:
 
-1. In Unity Hub, **Add project from disk** and choose the `StandaloneApp~` folder (Unity 2021.3 LTS or newer, with the Build Support module for each platform you want).
+1. In Unity Hub, **Add project from disk** and choose the `StandaloneApp~` folder (it is set up for Unity 6.6, 6000.6.11f1; older versions from 2021.3 should also work, with the Build Support module for each platform you want).
 2. When it opens, it sets itself up: an empty scene, two materials and the player settings.
 3. Use the **Critter Crafter App** menu: *Build for Windows*, *Build for macOS* or *Build for Linux*. The app lands in `StandaloneApp~/Builds/<platform>/`. You can also press Play to try it inside Unity.
 
@@ -136,7 +136,7 @@ Reference assemblies are available on NuGet, for example the `Unity3D.SDK` packa
 `.github/workflows/build.yml` runs on every pull request and every push to `main`:
 
 1. the compile check, the headless tests and the glTF check (no Unity needed);
-2. builds of the desktop app for Windows, macOS and Linux with [GameCI](https://game-ci.com) and Unity 2022.3 (the version in `StandaloneApp~/ProjectSettings/ProjectVersion.txt`);
+2. builds of the desktop app for Windows, macOS and Linux with [GameCI](https://game-ci.com) and Unity 6.6 (the version in `StandaloneApp~/ProjectSettings/ProjectVersion.txt`);
 3. a GitHub release with the three zips: a pre-release `pr-<number>` for a pull request (replaced on each push), and `v<version>` from `package.json` for `main`.
 
 Steps 2 and 3 need three repository secrets, `UNITY_LICENSE` (the contents of your `.ulf` licence file), `UNITY_EMAIL` and `UNITY_PASSWORD`. Without them only step 1 runs. See GameCI's [activation guide](https://game-ci.com/docs/github/activation) for getting the licence file.

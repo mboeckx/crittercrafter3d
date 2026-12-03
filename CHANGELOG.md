@@ -1,7 +1,7 @@
 # Changelog
 
 ## 0.4.0
-- GitHub Actions workflow: tests on every pull request, then Windows, macOS and Linux builds of the app published as a pre-release for the pull request, and as a versioned release from `main`.
+- GitHub Actions workflow: tests on every pull request, then Windows, macOS and Linux builds of the app published as a pre-release for the pull request, and as a versioned release from `main`. The app project targets Unity 6.6 (6000.6.11f1).
 - Standalone desktop app (Windows, macOS, Linux) in `StandaloneApp~/`: the same six steps on the same core, with its own interface in the tool's look, an orbit camera, move/rotate/scale handles, a colour picker, undo and redo, and saved parts. Build it once with Unity from the *Critter Crafter App* menu; the result runs without Unity.
 - glTF 2.0 (.glb) export, in the app and in the Unity tool: skinned mesh, texture, ink outline, every clip and a separate Blink animation.
 - `.critter` files (plain JSON) to move creatures between the app and the Unity tool.

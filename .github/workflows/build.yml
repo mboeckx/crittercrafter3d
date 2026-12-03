@@ -121,6 +121,8 @@ jobs:
           targetPlatform: ${{ matrix.targetPlatform }}
           buildName: CritterCrafter
           buildMethod: CritterCrafter.App.EditorTools.CritterAppBuild.BuildForCI
+          # Unity 6.6 editor images are only published in GameCI's image series 4.
+          containerRegistryImageVersion: '4'
 
       - name: Zip
         run: |
