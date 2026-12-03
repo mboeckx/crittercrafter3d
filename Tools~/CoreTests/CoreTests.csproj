@@ -12,7 +12,6 @@
   <ItemGroup>
     <Compile Include="../../Runtime/Core/**/*.cs" />
     <Compile Include="*.cs" />
-    <Compile Include="../../Editor/UI/IconRaster.cs" />
     <Reference Include="UnityEngine"><HintPath>$(UnityLib)/UnityEngine.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

@@ -18,8 +18,7 @@ namespace CritterCrafter.EditorTools
         bool _poseDirty;
         bool _previewPosed;
         List<BonePose> _clipboard;
-        readonly Dictionary<int, (double next, double start)> _blinkTimers = new Dictionary<int, (double, double)>();
-        double _sharedBlinkNext, _sharedBlinkStart = -10;
+        readonly BlinkClock _blinkClock = new BlinkClock();
 
         CritterClip Clip => M.clips.Count > 0 ? M.clips[Mathf.Clamp(_clipIndex, 0, M.clips.Count - 1)] : null;
 
@@ -55,21 +54,8 @@ namespace CritterCrafter.EditorTools
             SceneView.RepaintAll();
         }
 
-        float BlinkAmount(int eyeId)
-        {
-            if (!_previewBlink || !M.blink.enabled) return 0f;
-            double now = EditorApplication.timeSinceStartup;
-            double start = _sharedBlinkStart;
-            if (!M.blink.synchronized)
-            {
-                if (!_blinkTimers.TryGetValue(eyeId, out var t))
-                    _blinkTimers[eyeId] = t = (now + Random.Range(M.blink.minInterval, M.blink.maxInterval), -10);
-                if (now >= t.next) _blinkTimers[eyeId] = t = (now + M.blink.duration + Random.Range(M.blink.minInterval, Mathf.Max(M.blink.minInterval, M.blink.maxInterval)), now);
-                start = t.start;
-            }
-            double x = (now - start) / Mathf.Max(0.02f, M.blink.duration);
-            return x >= 0 && x <= 1 ? Mathf.Sin((float)x * Mathf.PI) : 0f;
-        }
+        float BlinkAmount(int eyeId) =>
+            _previewBlink ? _blinkClock.Amount(M.blink, eyeId, EditorApplication.timeSinceStartup) : 0f;
 
         void AnimateTick()
         {
@@ -88,11 +74,7 @@ namespace CritterCrafter.EditorTools
             }
             if (_previewBlink && M.blink.enabled)
             {
-                if (M.blink.synchronized && now >= _sharedBlinkNext)
-                {
-                    _sharedBlinkStart = now;
-                    _sharedBlinkNext = now + M.blink.duration + Random.Range(M.blink.minInterval, Mathf.Max(M.blink.minInterval, M.blink.maxInterval));
-                }
+                _blinkClock.Tick(M.blink, now);
                 repaint = true;
             }
             if (repaint) ApplyCurrentPose();

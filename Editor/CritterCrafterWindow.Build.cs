@@ -107,84 +107,25 @@ namespace CritterCrafter.EditorTools
             SceneView.RepaintAll();
         }
 
-        Vector3 DefaultSpawnPoint()
-        {
-            var s = SelectedShape;
-            if (s != null) return s.position + new Vector3(0, 0.1f, 0);
-            var b = _preview?.Current?.mesh?.ComputeBounds();
-            return b.HasValue && b.Value.size != Vector3.zero ? b.Value.center + new Vector3(0, b.Value.extents.y, 0) : new Vector3(0, 0.5f, 0);
-        }
+        Vector3 DefaultSpawnPoint() => CritterOps.DefaultSpawnPoint(SelectedShape, _preview?.Current?.mesh);
 
         bool PlaceShape(ShapeLibrary.Entry entry, MeshHit? hit)
         {
             RecordUndo("Add " + entry.name);
-            var s = entry.create(M);
-            if (hit.HasValue)
-            {
-                var h = hit.Value;
-                s.position = h.point;
-                // Orient so the shape's local up follows the surface normal (splines grow outwards).
-                var rot = Quaternion.FromToRotation(s.type == ShapeType.Spline ? DominantDirection(s) : Vector3.up, h.normal);
-                s.rotation = rot.eulerAngles;
-                var parent = M.FindShape(h.partId);
-                if (parent != null && s.color == new ShapeNode().color) s.color = parent.color;
-                if (parent != null) s.boneId = parent.boneId;
-            }
-            else s.position = DefaultSpawnPoint();
-            M.shapes.Add(s);
-            if (symmetry && Mathf.Abs(s.position.x) > 0.02f)
-            {
-                if (!s.name.EndsWith(".L") && !s.name.EndsWith(".R")) s.name += s.position.x > 0 ? ".L" : ".R";
-                var m = SampleCritters.MirrorCopy(M, s);
-                m.name = s.name.EndsWith(".L") ? s.name.Substring(0, s.name.Length - 2) + ".R" : s.name.Substring(0, s.name.Length - 2) + ".L";
-                MirrorBoneAssignment(s, m);
-            }
+            var s = CritterOps.PlaceShape(M, entry, hit, DefaultSpawnPoint(), symmetry);
             SelectShape(s.id, false);
             Changed();
             return true;
         }
 
-        void MirrorBoneAssignment(ShapeNode s, ShapeNode m)
-        {
-            var b = M.FindBone(s.boneId);
-            if (b != null && b.mirrorPartnerId >= 0) m.boneId = b.mirrorPartnerId;
-        }
 
-        static Vector3 DominantDirection(ShapeNode s)
-        {
-            if (s.splinePoints.Count < 2) return Vector3.up;
-            var d = s.splinePoints[s.splinePoints.Count - 1].position - s.splinePoints[0].position;
-            return d.sqrMagnitude > 1e-8f ? d.normalized : Vector3.up;
-        }
+
+
 
         bool PlaceEye(EyeStyle style, MeshHit? hit)
         {
             RecordUndo("Add eye");
-            var e = new EyeNode { id = M.NewId(), name = "Eye", style = style };
-            if (style == EyeStyle.Bug) { e.irisColor = new Color(0.4f, 0.1f, 0.1f); e.pupilColor = new Color(0.05f, 0.02f, 0.02f); e.hasLid = false; }
-            if (style == EyeStyle.Cartoon) e.hasLid = false;
-            if (style == EyeStyle.Goat || style == EyeStyle.Slit) e.irisColor = new Color(0.85f, 0.65f, 0.1f);
-            if (hit.HasValue)
-            {
-                var h = hit.Value;
-                e.position = h.point - h.normal * e.size * 0.2f;
-                e.rotation = Quaternion.LookRotation(h.normal, Vector3.up).eulerAngles;
-                var parent = M.FindShape(h.partId);
-                if (parent != null) { e.lidColor = parent.color; e.boneId = parent.boneId; }
-            }
-            else e.position = DefaultSpawnPoint();
-            M.eyes.Add(e);
-            if (symmetry && Mathf.Abs(e.position.x) > 0.01f)
-            {
-                e.name = e.position.x > 0 ? "Eye.L" : "Eye.R";
-                var m = e.Clone();
-                m.id = M.NewId(); m.name = e.position.x > 0 ? "Eye.R" : "Eye.L";
-                m.position = MirrorX(e.position); m.rotation = MirrorEuler(e.rotation);
-                m.mirrorPartnerId = e.id; e.mirrorPartnerId = m.id;
-                var b = M.FindBone(e.boneId);
-                if (b != null && b.mirrorPartnerId >= 0) m.boneId = b.mirrorPartnerId;
-                M.eyes.Add(m);
-            }
+            var e = CritterOps.PlaceEye(M, style, hit, DefaultSpawnPoint(), symmetry);
             SelectEye(e.id);
             Changed();
             return true;
@@ -234,26 +175,7 @@ namespace CritterCrafter.EditorTools
             var path = EditorUtility.SaveFilePanelInProject("Save part prefab", _newPrefabName, "asset", "Save the selected parts as a reusable prefab");
             if (string.IsNullOrEmpty(path)) return;
             var p = CreateInstance<CritterPartPrefab>();
-            var shapes = selShapes.Select(M.FindShape).Where(s => s != null).ToList();
-            var eye = SelectedEye;
-            var pts = shapes.Select(s => s.position).ToList();
-            if (eye != null) pts.Add(eye.position);
-            var pivot = pts.Count > 0 ? pts.Aggregate(Vector3.zero, (a, b) => a + b) / pts.Count : Vector3.zero;
-            var ids = new HashSet<int>(shapes.Select(s => s.id));
-            foreach (var s in shapes)
-            {
-                var c = s.Clone();
-                c.position -= pivot; c.boneId = -1;
-                if (!ids.Contains(c.mirrorPartnerId)) c.mirrorPartnerId = -1;
-                c.cutTargets = c.cutTargets.Where(ids.Contains).ToList();
-                p.shapes.Add(c);
-                if (s.type == ShapeType.ImportedMesh)
-                {
-                    var v = M.FindVolume(s.volumeId);
-                    if (v != null && !p.volumes.Contains(v)) p.volumes.Add(v.Clone());
-                }
-            }
-            if (eye != null) { var c = eye.Clone(); c.position -= pivot; c.boneId = -1; c.mirrorPartnerId = -1; p.eyes.Add(c); }
+            CritterOps.ExtractParts(M, selShapes, SelectedEye, p.shapes, p.eyes, p.volumes);
             AssetDatabase.CreateAsset(p, path);
             AssetDatabase.SaveAssets();
             RefreshPrefabs();
@@ -263,30 +185,9 @@ namespace CritterCrafter.EditorTools
         {
             RecordUndo("Insert " + p.name);
             var at = hit.HasValue ? hit.Value.point : DefaultSpawnPoint();
-            var remap = new Dictionary<int, int>();
-            var volRemap = new Dictionary<int, int>();
-            foreach (var v in p.volumes)
-            {
-                var c = v.Clone(); c.id = M.NewId(); volRemap[v.id] = c.id; M.volumes.Add(c);
-            }
-            foreach (var s in p.shapes) remap[s.id] = M.NewId();
-            selShapes.Clear();
-            foreach (var s in p.shapes)
-            {
-                var c = s.Clone();
-                c.id = remap[s.id];
-                c.position += at;
-                c.mirrorPartnerId = remap.TryGetValue(s.mirrorPartnerId, out int mp) ? mp : -1;
-                c.cutTargets = c.cutTargets.Where(remap.ContainsKey).Select(t => remap[t]).ToList();
-                if (c.type == ShapeType.ImportedMesh && volRemap.TryGetValue(c.volumeId, out int nv)) c.volumeId = nv;
-                if (hit.HasValue) { var parent = M.FindShape(hit.Value.partId); if (parent != null) c.boneId = parent.boneId; }
-                M.shapes.Add(c);
-                selShapes.Add(c.id);
-            }
-            foreach (var e in p.eyes)
-            {
-                var c = e.Clone(); c.id = M.NewId(); c.position += at; M.eyes.Add(c);
-            }
+            int bone = hit.HasValue ? M.FindShape(hit.Value.partId)?.boneId ?? -1 : -1;
+            selShapes = CritterOps.InsertParts(M, p.shapes, p.eyes, p.volumes, at, bone);
+            selEye = -1;
             Changed();
             return true;
         }
@@ -443,75 +344,34 @@ namespace CritterCrafter.EditorTools
 
         void MoveSelected(int dir)
         {
-            var s = SelectedShape; int i = M.shapes.IndexOf(s), j = i + dir;
-            if (j < 0 || j >= M.shapes.Count) return;
+            var s = SelectedShape; int j = M.shapes.IndexOf(s) + dir;
+            if (s == null || j < 0 || j >= M.shapes.Count) return;
             RecordUndo("Reorder");
-            M.shapes[i] = M.shapes[j]; M.shapes[j] = s;
+            CritterOps.MoveShape(M, s, dir);
             Changed();
         }
 
         void DuplicateSelection()
         {
             RecordUndo("Duplicate");
-            if (SelectedEye != null)
-            {
-                var c = SelectedEye.Clone(); c.id = M.NewId(); c.mirrorPartnerId = -1; c.position += new Vector3(0, 0.05f, 0);
-                M.eyes.Add(c); SelectEye(c.id);
-            }
-            else
-            {
-                var newSel = new List<int>();
-                foreach (var s in selShapes.Select(M.FindShape).Where(x => x != null).ToList())
-                {
-                    var c = s.Clone(); c.id = M.NewId(); c.mirrorPartnerId = -1; c.name = s.name + " copy"; c.position += new Vector3(0, 0.05f, 0);
-                    M.shapes.Add(c); newSel.Add(c.id);
-                }
-                selShapes = newSel;
-            }
+            if (SelectedEye != null) SelectEye(CritterOps.DuplicateEye(M, SelectedEye).id);
+            else selShapes = CritterOps.DuplicateShapes(M, selShapes);
             Changed();
         }
 
         void MirrorSelection()
         {
             RecordUndo("Mirror copy");
-            if (SelectedEye != null)
-            {
-                var e = SelectedEye;
-                if (e.mirrorPartnerId >= 0 && M.FindEye(e.mirrorPartnerId) != null) return;
-                var c = e.Clone(); c.id = M.NewId(); c.position = MirrorX(e.position); c.rotation = MirrorEuler(e.rotation);
-                c.name = e.name.EndsWith(".L") ? e.name.Replace(".L", ".R") : e.name + ".R";
-                c.mirrorPartnerId = e.id; e.mirrorPartnerId = c.id;
-                M.eyes.Add(c);
-            }
-            else
-                foreach (var s in selShapes.Select(M.FindShape).Where(x => x != null && (x.mirrorPartnerId < 0 || M.FindShape(x.mirrorPartnerId) == null)).ToList())
-                {
-                    var m = SampleCritters.MirrorCopy(M, s);
-                    MirrorBoneAssignment(s, m);
-                }
+            if (SelectedEye != null) CritterOps.MirrorEye(M, SelectedEye);
+            else CritterOps.MirrorShapes(M, selShapes);
             Changed();
         }
 
         void DeleteSelection()
         {
             RecordUndo("Delete");
-            if (SelectedEye != null)
-            {
-                var e = SelectedEye;
-                M.eyes.Remove(e);
-                var partner = M.FindEye(e.mirrorPartnerId); if (partner != null) partner.mirrorPartnerId = -1;
-                selEye = -1;
-            }
-            foreach (var id in selShapes.ToList())
-            {
-                var s = M.FindShape(id);
-                if (s == null) continue;
-                M.shapes.Remove(s);
-                var partner = M.FindShape(s.mirrorPartnerId); if (partner != null) partner.mirrorPartnerId = -1;
-                foreach (var o in M.shapes) o.cutTargets.Remove(id);
-                M.paint.dabs.RemoveAll(d => d.anchorPartId == id || d.filterPartId == id);
-                if (s.type == ShapeType.ImportedMesh && !M.shapes.Any(o => o.volumeId == s.volumeId)) M.volumes.RemoveAll(v => v.id == s.volumeId);
-            }
+            if (SelectedEye != null) { CritterOps.DeleteEye(M, SelectedEye); selEye = -1; }
+            CritterOps.DeleteShapes(M, selShapes);
             selShapes.Clear();
             Changed();
         }

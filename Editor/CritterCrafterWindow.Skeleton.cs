@@ -144,54 +144,14 @@ namespace CritterCrafter.EditorTools
             }
         }
 
-        IEnumerable<(BoneNode, int)> BoneTree()
-        {
-            var roots = M.bones.Where(b => b.parentId < 0 || M.FindBone(b.parentId) == null).ToList();
-            var stack = new Stack<(BoneNode, int)>();
-            for (int i = roots.Count - 1; i >= 0; i--) stack.Push((roots[i], 0));
-            var seen = new HashSet<int>();
-            while (stack.Count > 0)
-            {
-                var (b, d) = stack.Pop();
-                if (!seen.Add(b.id)) continue;
-                yield return (b, d);
-                var kids = M.bones.Where(c => c.parentId == b.id).ToList();
-                for (int i = kids.Count - 1; i >= 0; i--) stack.Push((kids[i], d + 1));
-            }
-        }
+        IEnumerable<(BoneNode, int)> BoneTree() => CritterOps.BoneTree(M);
 
-        HashSet<int> Descendants(int id)
-        {
-            var set = new HashSet<int>();
-            var q = new Queue<int>(); q.Enqueue(id);
-            while (q.Count > 0)
-            {
-                int cur = q.Dequeue();
-                foreach (var c in M.bones) if (c.parentId == cur && set.Add(c.id)) q.Enqueue(c.id);
-            }
-            return set;
-        }
+        HashSet<int> Descendants(int id) => CritterOps.Descendants(M, id);
 
         void AddBoneChain(int count, float length)
         {
             RecordUndo("Add bones");
-            var parent = SelectedBone ?? M.EnsureRootBone();
-            var dir = _chainDirection.sqrMagnitude > 1e-6f ? _chainDirection.normalized : Vector3.back;
-            if (count == 1) dir = Vector3.up;
-            var start = parent.position;
-            BoneNode prev = parent;
-            string baseName = count == 1 ? "Bone" : "Chain";
-            for (int i = 1; i <= count; i++)
-            {
-                var b = new BoneNode
-                {
-                    id = M.NewId(), name = $"{baseName}{M.bones.Count}", parentId = prev.id,
-                    position = start + dir * (length * i / count),
-                };
-                M.bones.Add(b);
-                prev = b;
-            }
-            selBone = prev.id;
+            selBone = CritterOps.AddBoneChain(M, SelectedBone, count, length, _chainDirection).id;
             Changed();
         }
 
@@ -204,16 +164,7 @@ namespace CritterCrafter.EditorTools
                 return;
             }
             RecordUndo("Fit chain");
-            var parent = SelectedBone ?? M.EnsureRootBone();
-            var mtx = Matrix4x4.TRS(s.position, Quaternion.Euler(s.rotation), s.scale);
-            BoneNode prev = parent;
-            for (int i = 0; i < s.splinePoints.Count; i++)
-            {
-                var b = new BoneNode { id = M.NewId(), name = $"{s.name}_{i}", parentId = prev.id, position = mtx.MultiplyPoint3x4(s.splinePoints[i].position) };
-                M.bones.Add(b);
-                prev = b;
-            }
-            selBone = prev.id;
+            selBone = CritterOps.FitChainToSpline(M, SelectedBone, s).id;
             Changed();
         }
 
@@ -222,44 +173,14 @@ namespace CritterCrafter.EditorTools
             var b = SelectedBone;
             if (b == null || b.parentId < 0) return;
             RecordUndo("Mirror bones");
-            var map = new Dictionary<int, int>();
-            var branch = new List<int> { b.id };
-            branch.AddRange(Descendants(b.id));
-            foreach (var id in branch) map[id] = M.NewId();
-            foreach (var id in branch)
-            {
-                var src = M.FindBone(id);
-                var c = src.Clone();
-                c.id = map[id];
-                c.name = src.name.EndsWith(".L") ? src.name.Substring(0, src.name.Length - 2) + ".R" :
-                         src.name.EndsWith(".R") ? src.name.Substring(0, src.name.Length - 2) + ".L" : src.name + ".R";
-                if (!src.name.EndsWith(".L") && !src.name.EndsWith(".R")) src.name += ".L";
-                c.parentId = map.TryGetValue(src.parentId, out int np) ? np : src.parentId;
-                c.position = MirrorX(src.position);
-                c.minAngles = new Vector3(src.minAngles.x, -src.maxAngles.y, -src.maxAngles.z);
-                c.maxAngles = new Vector3(src.maxAngles.x, -src.minAngles.y, -src.minAngles.z);
-                c.mirrorPartnerId = src.id; src.mirrorPartnerId = c.id;
-                M.bones.Add(c);
-            }
-            // mirrored parts follow mirrored bones
-            foreach (var s in M.shapes)
-                if (s.boneId >= 0 && map.TryGetValue(s.boneId, out int nb))
-                {
-                    var partner = M.FindShape(s.mirrorPartnerId);
-                    if (partner != null && partner.boneId < 0) partner.boneId = nb;
-                }
+            CritterOps.MirrorBoneBranch(M, b);
             Changed();
         }
 
         void DeleteBone(BoneNode b)
         {
             RecordUndo("Delete bone");
-            foreach (var c in M.bones) if (c.parentId == b.id) c.parentId = b.parentId;
-            foreach (var s in M.shapes) if (s.boneId == b.id) s.boneId = -1;
-            foreach (var e in M.eyes) if (e.boneId == b.id) e.boneId = -1;
-            var partner = M.FindBone(b.mirrorPartnerId); if (partner != null) partner.mirrorPartnerId = -1;
-            foreach (var clip in M.clips) foreach (var k in clip.keys) k.poses.RemoveAll(p => p.boneId == b.id);
-            M.bones.Remove(b);
+            CritterOps.DeleteBone(M, b);
             selBone = b.parentId;
             Changed();
         }

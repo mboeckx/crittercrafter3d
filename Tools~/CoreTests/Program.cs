@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -233,6 +234,92 @@ static class Program
             File.WriteAllText(Path.Combine(outDir, "critter_outline.obj"), ObjWriter.Write(hull));
         }
 
+        Console.WriteLine("editing operations");
+        {
+            // FromTo / LookRotation against their definitions
+            var qa = CritterMath.FromTo(new Vector3(0, 1, 0), new Vector3(1, 1, 0));
+            var ra = CritterMath.Rotate(qa, Vector3.up);
+            Check((ra - CritterMath.Normalize(new Vector3(1, 1, 0))).magnitude < 1e-4f, "FromTo maps a onto b");
+            var q2 = CritterMath.FromTo(Vector3.up, Vector3.down);
+            Check((CritterMath.Rotate(q2, Vector3.up) - Vector3.down).magnitude < 1e-4f, "FromTo handles opposite directions");
+            var look = CritterMath.LookRotation(new Vector3(1, 0, 1), Vector3.up);
+            Check((CritterMath.Rotate(look, Vector3.forward) - CritterMath.Normalize(new Vector3(1, 0, 1))).magnitude < 1e-4f
+                && Vector3.Dot(CritterMath.Rotate(look, Vector3.up), Vector3.up) > 0.999f, "LookRotation forward and up");
+            var backq = CritterMath.Euler(CritterMath.ToEuler(look));
+            Check((CritterMath.Rotate(backq, Vector3.forward) - CritterMath.Rotate(look, Vector3.forward)).magnitude < 1e-4f, "ToEuler round-trips LookRotation");
+
+            var om = SampleCritters.Blobby();
+            int shapes0 = om.shapes.Count, eyes0 = om.eyes.Count, bones0 = om.bones.Count;
+            var entry = ShapeLibrary.Entries.First(e => e.name == "Ball");
+            var hit = new MeshHit { point = new Vector3(0.2f, 0.6f, 0.1f), normal = Vector3.right, partId = om.shapes[0].id };
+            var placed = CritterOps.PlaceShape(om, entry, hit, Vector3.zero, true);
+            Check(om.shapes.Count == shapes0 + 2 && placed.mirrorPartnerId >= 0 && om.FindShape(placed.mirrorPartnerId).position.x < 0,
+                "placing off-centre with symmetry adds a mirrored pair");
+            Check(placed.name.EndsWith(".L") && om.FindShape(placed.mirrorPartnerId).name.EndsWith(".R"), "mirror pair is named .L/.R");
+            Check(Vector3.Dot(CritterMath.Rotate(CritterMath.Euler(placed.rotation), Vector3.up), Vector3.right) > 0.999f, "placed shape's up follows the surface normal");
+            placed.position += new Vector3(0.1f, 0, 0); placed.scale = new Vector3(2, 1, 1);
+            CritterOps.SyncMirror(om, placed);
+            var partner = om.FindShape(placed.mirrorPartnerId);
+            Check(Mathf.Abs(partner.position.x + placed.position.x) < 1e-6f && partner.scale == placed.scale && partner.name.EndsWith(".R"), "sync mirror copies the move but keeps the name");
+            var eye = CritterOps.PlaceEye(om, EyeStyle.Round, new MeshHit { point = new Vector3(0.1f, 0.8f, 0.5f), normal = Vector3.forward, partId = om.shapes[0].id }, Vector3.zero, true);
+            Check(om.eyes.Count == eyes0 + 2, "placing an eye with symmetry adds two");
+            var dups = CritterOps.DuplicateShapes(om, new[] { placed.id });
+            Check(dups.Count == 1 && om.FindShape(dups[0]).mirrorPartnerId == -1, "duplicate is not mirror-linked");
+            var exS = new List<ShapeNode>(); var exE = new List<EyeNode>(); var exV = new List<MeshVolume>();
+            CritterOps.ExtractParts(om, new[] { placed.id, partner.id }, null, exS, exE, exV);
+            var ins = CritterOps.InsertParts(om, exS, exE, exV, new Vector3(0, 2, 0), -1);
+            Check(ins.Count == 2 && om.FindShape(ins[0]).mirrorPartnerId == ins[1], "inserted parts keep their mirror link with new ids");
+            int before = om.shapes.Count;
+            CritterOps.DeleteShapes(om, new[] { placed.id });
+            Check(om.shapes.Count == before - 1 && partner.mirrorPartnerId == -1, "delete unlinks the partner");
+            var leg = om.bones.First(b => b.parentId >= 0 && !b.name.EndsWith(".L") && !b.name.EndsWith(".R") && b.mirrorPartnerId < 0);
+            var tip = CritterOps.AddBoneChain(om, leg, 3, 0.3f, new Vector3(1, 0, 0));
+            Check(om.bones.Count == bones0 + 3 && CritterOps.Descendants(om, leg.id).Contains(tip.id), "bone chain hangs under its parent");
+            var chainStart = om.FindBone(om.bones[bones0].id);
+            CritterOps.MirrorBoneBranch(om, chainStart);
+            Check(om.bones.Count == bones0 + 6 && om.FindBone(chainStart.mirrorPartnerId).position.x == -chainStart.position.x, "mirror bone branch");
+            int depthOk = 0;
+            foreach (var (b, d) in CritterOps.BoneTree(om)) if (b.parentId < 0 ? d == 0 : d > 0) depthOk++;
+            Check(depthOk == om.bones.Count, "bone tree lists every bone once");
+            var tail = om.shapes.FirstOrDefault(s => s.type == ShapeType.Spline);
+            if (tail != null)
+            {
+                int n = om.bones.Count;
+                CritterOps.FitChainToSpline(om, null, tail);
+                Check(om.bones.Count == n + tail.splinePoints.Count, "fit chain to spline adds a bone per point");
+            }
+            CritterOps.DeleteBone(om, chainStart);
+            Check(om.FindBone(chainStart.id) == null && om.bones.All(b => b.parentId != chainStart.id), "delete bone reparents its children");
+            var clock = new BlinkClock();
+            om.blink.synchronized = true; om.blink.duration = 0.2f;
+            clock.Tick(om.blink, 100.0);
+            Check(clock.Amount(om.blink, 1, 100.1) > 0.9f && clock.Amount(om.blink, 1, 100.5) == 0f, "blink clock closes then opens");
+            var rebuilt = new SdfScene(om);
+            Check(DualContouring.Build(rebuilt, 48, om.hardEdgeAngle, default).VertexCount > 0, "edited creature still meshes");
+        }
+
+        Console.WriteLine("glTF export");
+        {
+            var gm = model.Clone();
+            gm.style.outline = true;
+            var gCanvas = PaintCanvas.Build(scene, uvMesh, 512);
+            gCanvas.BakeAll(gm);
+            sw.Restart();
+            var png = PngWriter.Encode(gCanvas.ToColor32(), gCanvas.size, gCanvas.size);
+            Check(png.Length > 1000 && png[1] == 'P', $"png encoded ({png.Length / 1024} KB, {sw.ElapsedMilliseconds} ms)");
+            File.WriteAllBytes(Path.Combine(outDir, "critter.png"), png);
+            float csize = CritterMath.MaxComp(uvMesh.ComputeBounds().size);
+            sw.Restart();
+            var glb = GltfWriter.Write(new GltfWriter.Input
+            {
+                name = "Blobby", model = gm, mesh = uvMesh, weights = weights, rig = rig, png = png,
+                outline = OutlineMesher.Build(uvMesh, gm.style.OutlineWorldWidth(csize)), inkColor = gm.style.inkColor,
+            });
+            Check(glb.Length > 100000 && BitConverter.ToUInt32(glb, 0) == 0x46546C67 && BitConverter.ToUInt32(glb, 8) == glb.Length,
+                $"glb written ({glb.Length / 1024} KB, {gm.clips.Count} clips + blink, {sw.ElapsedMilliseconds} ms)");
+            File.WriteAllBytes(Path.Combine(outDir, "critter.glb"), glb);
+        }
+
         Console.WriteLine(_fail == 0 ? "ALL PASSED" : $"{_fail} FAILED");
         return _fail == 0 ? 0 : 1;
     }
@@ -260,9 +347,9 @@ static class Program
                     var m = new CritterModel(); var s = entries[i].create(m); s.position = Vector3.zero; s.rotation = Vector3.zero;
                     if (s.blend != BlendMode.HardUnion) s.blend = BlendMode.SmoothUnion;
                     m.shapes.Add(s);
-                    px = CritterCrafter.EditorTools.IconRaster.Shape(new SdfScene(m), entries[i].category == "Advanced", ink, size);
+                    px = IconRaster.Shape(new SdfScene(m), entries[i].category == "Advanced", ink, size);
                 }
-                else px = CritterCrafter.EditorTools.IconRaster.Eye((EyeStyle)(i - entries.Count), ink, size);
+                else px = IconRaster.Eye((EyeStyle)(i - entries.Count), ink, size);
                 int cx = pad + (i % cols) * (size + pad), cy = oy + pad + (i / cols) * (size + pad);
                 for (int y = 0; y < size; y++)
                     for (int x = 0; x < size; x++)

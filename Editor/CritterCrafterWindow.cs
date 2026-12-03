@@ -58,6 +58,7 @@ namespace CritterCrafter.EditorTools
         void OnEnable()
         {
             wantsMouseMove = true;
+            CritterPreview.ObjectsCreated = root => SceneVisibilityManager.instance.DisablePicking(root, true);
             _preview = new CritterPreview();
             _preview.Rebuilt += OnPreviewRebuilt;
             SceneView.duringSceneGui += OnSceneGUI;
@@ -99,6 +100,7 @@ namespace CritterCrafter.EditorTools
         {
             if (tab == Tab.Animate) ApplyCurrentPose();
             Repaint();
+            SceneView.RepaintAll();
         }
 
         // ------------------------------------------------------------------ change tracking
@@ -263,59 +265,16 @@ namespace CritterCrafter.EditorTools
             Repaint(); SceneView.RepaintAll();
         }
 
-        static Vector3 MirrorX(Vector3 p) => new Vector3(-p.x, p.y, p.z);
-        static Vector3 MirrorEuler(Vector3 e) => new Vector3(e.x, -e.y, -e.z);
+        static Vector3 MirrorX(Vector3 p) => CritterOps.MirrorX(p);
 
         /// <summary>Copies the transform/params of a shape onto its mirror partner (if symmetry is on).</summary>
-        void SyncMirror(ShapeNode s)
-        {
-            if (!symmetry || s == null || s.mirrorPartnerId < 0) return;
-            var o = M.FindShape(s.mirrorPartnerId);
-            if (o == null) { s.mirrorPartnerId = -1; return; }
-            int id = o.id, partner = o.mirrorPartnerId, bone = o.boneId;
-            string name = o.name;
-            var targets = new List<int>(o.cutTargets);
-            var c = s.Clone();
-            CopyShape(c, o);
-            o.id = id; o.mirrorPartnerId = partner; o.name = name; o.boneId = bone; o.cutTargets = targets;
-            o.position = MirrorX(s.position);
-            o.rotation = MirrorEuler(s.rotation);
-            for (int i = 0; i < o.splinePoints.Count; i++) o.splinePoints[i].position = MirrorX(s.splinePoints[i].position);
-        }
+        void SyncMirror(ShapeNode s) { if (symmetry) CritterOps.SyncMirror(M, s); }
 
-        static void CopyShape(ShapeNode from, ShapeNode to)
-        {
-            to.type = from.type; to.visible = from.visible; to.position = from.position; to.rotation = from.rotation; to.scale = from.scale;
-            to.roundness = from.roundness; to.thickness = from.thickness; to.taper = from.taper; to.angle = from.angle; to.count = from.count;
-            to.blend = from.blend; to.blendRadius = from.blendRadius; to.color = from.color; to.volumeId = from.volumeId;
-            to.splineSubdivisions = from.splineSubdivisions;
-            to.splinePoints = new List<SplinePoint>();
-            foreach (var p in from.splinePoints) to.splinePoints.Add(new SplinePoint(p.position, p.radius));
-        }
+        static void CopyShape(ShapeNode from, ShapeNode to) => CritterOps.CopyShape(from, to);
 
-        void SyncMirror(EyeNode e)
-        {
-            if (!symmetry || e == null || e.mirrorPartnerId < 0) return;
-            var o = M.FindEye(e.mirrorPartnerId);
-            if (o == null) { e.mirrorPartnerId = -1; return; }
-            int id = o.id, partner = o.mirrorPartnerId, bone = o.boneId; string name = o.name;
-            var c = e.Clone();
-            c.id = id; c.mirrorPartnerId = partner; c.boneId = bone; c.name = name;
-            c.position = MirrorX(e.position); c.rotation = MirrorEuler(e.rotation);
-            int idx = M.eyes.IndexOf(o);
-            M.eyes[idx] = c;
-        }
+        void SyncMirror(EyeNode e) { if (symmetry) CritterOps.SyncMirror(M, e); }
 
-        void SyncMirror(BoneNode b)
-        {
-            if (!symmetry || b == null || b.mirrorPartnerId < 0) return;
-            var o = M.FindBone(b.mirrorPartnerId);
-            if (o == null) { b.mirrorPartnerId = -1; return; }
-            o.position = MirrorX(b.position);
-            o.joint = b.joint; o.hingeAxis = b.hingeAxis;
-            o.minAngles = new Vector3(b.minAngles.x, -b.maxAngles.y, -b.maxAngles.z);
-            o.maxAngles = new Vector3(b.maxAngles.x, -b.minAngles.y, -b.minAngles.z);
-        }
+        void SyncMirror(BoneNode b) { if (symmetry) CritterOps.SyncMirror(M, b); }
 
         string[] BonePopupNames(out int[] ids, string noneLabel)
         {

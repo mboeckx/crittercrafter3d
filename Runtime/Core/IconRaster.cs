@@ -1,9 +1,9 @@
 using UnityEngine;
 
-namespace CritterCrafter.EditorTools
+namespace CritterCrafter
 {
     /// <summary>Pure pixel rendering for the library icons (no editor API, so it can be tested headless).</summary>
-    static class IconRaster
+    public static class IconRaster
     {
         public static Color[] Eye(EyeStyle style, Color ink, int size)
         {
