@@ -54,6 +54,11 @@ namespace CritterCrafter.EditorTools
             if (_lastExport != null) EditorGUILayout.ObjectField("Last export", _lastExport, typeof(GameObject), false);
 
             Header("Other formats");
+            if (GUILayout.Button("gltf (.glb), rigged and animated, for blender, godot, the web..."))
+            {
+                var path = EditorUtility.SaveFilePanel("Export glTF", Application.dataPath, asset.name, "glb");
+                if (!string.IsNullOrEmpty(path)) CritterExporter.ExportGlb(M, Options, path);
+            }
             if (GUILayout.Button("static obj + png, for other 3d tools"))
             {
                 var path = EditorUtility.SaveFilePanel("Export OBJ", Application.dataPath, asset.name, "obj");
@@ -70,6 +75,33 @@ namespace CritterCrafter.EditorTools
             }
             else
                 CritterStyles.Note("Install Unity's FBX Exporter package (Package Manager) to also export rigged, animated FBX files.");
+
+            Header("Critter Crafter app");
+            CritterStyles.Note("Swap creatures with the standalone Critter Crafter app through .critter files (plain JSON).");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("save as .critter"))
+                {
+                    var path = EditorUtility.SaveFilePanel("Save .critter", "", asset.name, "critter");
+                    if (!string.IsNullOrEmpty(path)) System.IO.File.WriteAllText(path, CritterFile.ToJson(M));
+                }
+                if (GUILayout.Button("replace with a .critter file"))
+                {
+                    var path = EditorUtility.OpenFilePanel("Open .critter", "", "critter");
+                    if (!string.IsNullOrEmpty(path))
+                    {
+                        try
+                        {
+                            var model = CritterFile.FromJson(System.IO.File.ReadAllText(path));
+                            RecordUndo("Load .critter");
+                            asset.model = model;
+                            SetAsset(asset);
+                            EditorUtility.SetDirty(asset);
+                        }
+                        catch (System.Exception ex) { EditorUtility.DisplayDialog("Critter Crafter", ex.Message, "OK"); }
+                    }
+                }
+            }
 
             Header("Licence");
             CritterStyles.Note("Everything you build here is yours, commercial games included. The built-in shapes are made by code, " +

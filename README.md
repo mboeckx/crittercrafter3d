@@ -1,6 +1,6 @@
 # Critter Crafter
 
-A Spore-style creature creator that runs inside the **Unity Editor**. You build creatures from simple and advanced shapes that you blend like clay or cut with each other, then sculpt, rig, animate and paint them. You export them as normal Unity assets that are **yours to use in commercial games**.
+A Spore-style creature creator that runs inside the **Unity Editor**, or on its own as a **desktop app** (see [Standalone app](#standalone-app)). You build creatures from simple and advanced shapes that you blend like clay or cut with each other, then sculpt, rig, animate and paint them. You export them as normal Unity assets that are **yours to use in commercial games**.
 
 There's no AI-generated art and no third-party art. Every shape is generated mathematically by the tool.
 
@@ -28,7 +28,7 @@ Then open **Window → Critter Crafter** (Ctrl/Cmd+Shift+K) and click **new crit
 | **Skeleton** | Add bone chains for spines, tails and limbs, or fit a chain to a spline shape. Mirror bones to the other side. Each bone is a **Ball** joint or a **Hinge** (one axis), with min/max angles. Tick parts to make them follow a bone rigidly (hinged objects such as jaws, shells, claws, hats). Unticked parts bend smoothly with the nearest bones. Skin weights are computed automatically. |
 | **Animate** | Choose a time on the timeline, pose the bones (rotation within the joint limits, squash and stretch, root offset), then press **Set keyframe**, or turn on **Auto-key**. The motion between keys is interpolated smoothly. Clips can loop. **Eye blinking** is separate from the keyframes: blink at a random interval between a min and max number of seconds, with all eyes in sync or each eye on its own timer. |
 | **Paint** | A **Brush** (size, hardness, opacity) and a **Fill** tool. They work on all surfaces, or only on the parts you tick or Ctrl-click. Fill one part, or Shift-click to fill the whole creature. Under **Look** you can give the texture a **watercolour** finish and **ink lines**, and add an **outline** around the silhouette (see below). |
-| **Export** | Creates a prefab with a SkinnedMeshRenderer, a PNG texture, a material, one AnimationClip per clip, an Animator Controller and a `CritterEyeBlink` component. It can also export a static OBJ+PNG and, if Unity's *FBX Exporter* package is installed, a rigged, animated FBX. |
+| **Export** | Creates a prefab with a SkinnedMeshRenderer, a PNG texture, a material, one AnimationClip per clip, an Animator Controller and a `CritterEyeBlink` component. It can also export a rigged, animated **glTF (.glb)**, a static OBJ+PNG and, if Unity's *FBX Exporter* package is installed, a rigged, animated FBX. **.critter** files move creatures between the Unity tool and the standalone app. |
 
 Every change supports Undo.
 
@@ -55,6 +55,32 @@ The window doesn't use Unity's stock toolbars and help boxes. It has warm neutra
 
 *A mockup drawn with the same colours and the real generated icons, not a screenshot from Unity.*
 
+## Standalone app
+
+The same tool also runs as its own program on Windows, macOS and Linux, for people who don't use Unity. It has the same six steps on the same core, so creatures look and behave the same.
+
+It is a small Unity project in `StandaloneApp~/` that uses this package. You build it once with Unity, and the result runs without Unity installed:
+
+1. In Unity Hub, **Add project from disk** and choose the `StandaloneApp~` folder (Unity 2021.3 LTS or newer, with the Build Support module for each platform you want).
+2. When it opens, it sets itself up: an empty scene, two materials and the player settings.
+3. Use the **Critter Crafter App** menu: *Build for Windows*, *Build for macOS* or *Build for Linux*. The app lands in `StandaloneApp~/Builds/<platform>/`. You can also press Play to try it inside Unity.
+
+From a terminal:
+
+```
+Unity -batchmode -quit -projectPath StandaloneApp~ -executeMethod CritterCrafter.App.EditorTools.CritterAppBuild.BuildFromCommandLine -target win
+```
+
+What is different from the Unity tool:
+
+* **Files.** Creatures are saved as `.critter` files in `Documents/Critter Crafter/Creatures`. Saved parts (the app's part prefabs) go to `Parts`, and exports to `Exports`. Put `.obj` files in `Import` to turn them into shapes. The Unity tool's Export tab can save and open `.critter` files too.
+* **Export.** **glTF (.glb)** carries the skinned mesh, the texture, the ink outline, every clip and a separate *Blink* animation. It opens in Blender, Godot, Unreal, three.js and most 3D tools, and Unity can import it with a glTF package. Static OBJ + PNG and the texture alone are also available.
+* **Controls.** Right-drag (or Alt+left-drag) turns the view, middle-drag (or Shift+right-drag) pans, the wheel zooms and F frames the creature. W/E/R switch the handles between move, rotate and scale. Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+S saves, and keys 1-6 jump between the steps. The **ui** button in the top bar makes everything bigger for high-DPI screens.
+* Undo keeps the last 120 steps while the app is open.
+
+![glTF export](Documentation~/images/gltf-export.png)
+*A `.glb` written by the exporter, read back and skinned on the CPU straight from the file's own data (`Tools~/check_glb.py`): rest pose, halfway through the Idle clip (the tail swings), and halfway through the Blink animation (the lids close).*
+
 ## How it works (for the curious)
 
 * Every shape is a **signed distance field** (SDF), so smooth blends, hard unions, cuts and intersections are cheap, exact operations. Sculpt strokes are extra entries: Grab warps the space around the brush (like liquify), and Inflate/Deflate add a bump to the field.
@@ -71,6 +97,7 @@ The tool is MIT licensed (see `LICENSE`). **Creatures you make with it are entir
 
 ## Status and limitations
 
+* **The standalone app hasn't been built or run yet.** It compiles against Unity's reference assemblies and uses the same tested core, but its interface, camera and handles have only been checked by reading the code. The glTF files it writes have been checked by `Tools~/check_glb.py` (structure, accessor bounds, skin matrices, winding, animation data, and a skinned render), but not yet by the official Khronos validator.
 * **It hasn't been run inside the Unity Editor yet.** The whole package compiles against Unity's 2021 reference assemblies, and the core pipeline (shapes → mesh → UVs → paint → rig → skinning → posing) is covered by a headless test suite, but the editor UI itself still needs a first real session in Unity. Please report anything odd.
 * **Liquify inside the animation timeline isn't there yet.** Planned as per-keyframe blend shapes. Squash and stretch works today through bone scale.
 * At *Normal* quality a rebuild takes about 1 s on a 4-core machine. *Draft* is used while dragging, and *High*/*Ultra* are meant for export.
@@ -95,6 +122,11 @@ dotnet run -c Release --project "Tools~/CoreTests" -p:UnityLib=<folder> -- <outp
 
 # render an OBJ + texture to a PNG contact sheet (numpy + Pillow)
 python3 "Tools~/render_obj.py" critter.obj critter.ppm render.png
+
+# check a .glb (the tests write critter.glb) and render it skinned: rest pose and one frame per animation
+python3 "Tools~/check_glb.py" critter.glb glb.png
 ```
+
+The compile check includes the standalone app's code in `StandaloneApp~/Assets/CritterApp`.
 
 Reference assemblies are available on NuGet, for example the `Unity3D.SDK` package (it contains `UnityEngine.dll` and `UnityEditor.dll`). Folders ending in `~` are ignored by Unity.

@@ -12,6 +12,7 @@
   <ItemGroup>
     <Compile Include="../../Runtime/**/*.cs" />
     <Compile Include="../../Editor/**/*.cs" />
+    <Compile Include="../../StandaloneApp~/Assets/CritterApp/**/*.cs" />
     <Reference Include="UnityEngine"><HintPath>$(UnityLib)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEditor"><HintPath>$(UnityLib)/UnityEditor.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>

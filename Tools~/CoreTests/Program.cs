@@ -290,6 +290,11 @@ static class Program
             }
             CritterOps.DeleteBone(om, chainStart);
             Check(om.FindBone(chainStart.id) == null && om.bones.All(b => b.parentId != chainStart.id), "delete bone reparents its children");
+            var objV = new List<Vector3>(); var objT = new List<int>();
+            int objTris = ObjReader.Read("# cube\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nf 1/1/1 2/1/1 3/1/1 4/1/1\nf -4 -2 -1\nf 1 2 99\n", objV, objT);
+            Check(objTris == 3 && objV.Count == 4 && objT.Max() == 3, "obj reader fans quads, takes negative indices, skips bad faces");
+            var objVol = MeshVolume.Build("quad", objV, objT, 16);
+            Check(objVol != null && objVol.nx > 0, "obj geometry voxelises");
             var clock = new BlinkClock();
             om.blink.synchronized = true; om.blink.duration = 0.2f;
             clock.Tick(om.blink, 100.0);

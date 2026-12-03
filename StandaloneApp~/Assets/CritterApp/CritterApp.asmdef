@@ -1,0 +1,11 @@
+{
+    "name": "CritterCrafter.App",
+    "rootNamespace": "CritterCrafter.App",
+    "references": [ "CritterCrafter" ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "noEngineReferences": false
+}

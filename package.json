@@ -1,8 +1,8 @@
 {
   "name": "com.crittercrafter.tool",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "displayName": "Critter Crafter",
-  "description": "Spore-style creature creator for the Unity Editor: build creatures from blendable/cuttable SDF shapes, sculpt, rig, animate, paint and export to prefabs/meshes/animation clips.",
+  "description": "Spore-style creature creator for the Unity Editor and as a standalone app: build creatures from blendable/cuttable SDF shapes, sculpt, rig, animate, paint and export to prefabs, glTF, meshes and animation clips.",
   "unity": "2021.3",
   "keywords": ["creature", "modeling", "sdf", "procedural", "animation", "editor-tool"],
   "author": { "name": "Critter Crafter" },

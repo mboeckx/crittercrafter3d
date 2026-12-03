@@ -227,6 +227,21 @@ namespace CritterCrafter.EditorTools
             AssetDatabase.Refresh();
         }
 
+        /// <summary>Writes a binary glTF 2.0 file: skinned mesh, texture, outline, every clip and a blink clip.</summary>
+        public static void ExportGlb(CritterModel model, ExportOptions o, string path)
+        {
+            var snapshot = model.Clone();
+            CritterBuild build;
+            try
+            {
+                EditorUtility.DisplayProgressBar("Critter Crafter", "Building mesh and texture...", 0.3f);
+                build = CritterBuild.Run(snapshot, (int)o.quality, o.textureSize, CancellationToken.None);
+            }
+            finally { EditorUtility.ClearProgressBar(); }
+            File.WriteAllBytes(path, build.ToGlb(Path.GetFileNameWithoutExtension(path)));
+            AssetDatabase.Refresh();
+        }
+
         /// <summary>Uses Unity's FBX Exporter package (com.unity.formats.fbx) if installed, without a hard dependency.</summary>
         public static Type FbxExporterType =>
             Type.GetType("UnityEditor.Formats.Fbx.Exporter.ModelExporter, Unity.Formats.Fbx.Editor");

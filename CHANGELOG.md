@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0
+- Standalone desktop app (Windows, macOS, Linux) in `StandaloneApp~/`: the same six steps on the same core, with its own interface in the tool's look, an orbit camera, move/rotate/scale handles, a colour picker, undo and redo, and saved parts. Build it once with Unity from the *Critter Crafter App* menu; the result runs without Unity.
+- glTF 2.0 (.glb) export, in the app and in the Unity tool: skinned mesh, texture, ink outline, every clip and a separate Blink animation.
+- `.critter` files (plain JSON) to move creatures between the app and the Unity tool.
+- The app imports `.obj` files as shapes.
+- Editing operations, the blink timer, the build pipeline and the preview now live in the runtime assembly, shared by the editor and the app. They are covered by the headless tests.
+- `Tools~/check_glb.py` checks a .glb and renders it skinned from the file's own data.
+
 ## 0.3.0
 - Watercolour finish for the texture: thin washes, bleeding ragged borders, pooled edges, blotchiness, grain and paper texture, and painted shading with white highlights. Your paint is not changed, and all of it is baked into the PNG.
 - Ink lines on the texture where colours meet, around eyes and hard parts, and in folds, with brush-pen line weight.
