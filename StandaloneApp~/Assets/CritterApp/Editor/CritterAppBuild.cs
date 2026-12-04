@@ -72,6 +72,7 @@ namespace CritterCrafter.App.EditorTools
                 changed = true;
             }
             changed |= SetUpIcon(force);
+            changed |= SetVersion();
             if (changed)
             {
                 AssetDatabase.SaveAssets();
@@ -112,6 +113,17 @@ namespace CritterCrafter.App.EditorTools
                 changed = true;
             }
             return changed;
+        }
+
+        /// <summary>The app's version (Application.version, which the updater compares) follows the package's.</summary>
+        static bool SetVersion()
+        {
+            var path = Path.Combine("..", "package.json"); // the project sits inside the package
+            if (!File.Exists(path)) return false;
+            var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(path), "\"version\"\\s*:\\s*\"([^\"]+)\"");
+            if (!m.Success || PlayerSettings.bundleVersion == m.Groups[1].Value) return false;
+            PlayerSettings.bundleVersion = m.Groups[1].Value;
+            return true;
         }
 
         static Material BodyMaterial()

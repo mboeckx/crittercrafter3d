@@ -104,6 +104,7 @@ namespace CritterCrafter.App
                 return false;
             };
             SetModel(SampleCritters.Blobby(), null, "Blobby");
+            StartUpdater();
         }
 
         void OnDestroy() => _preview?.Dispose();
@@ -279,6 +280,7 @@ namespace CritterCrafter.App
             var top = new Rect(0, 0, Ui.Width, TopBarH);
             var panel = new Rect(0, TopBarH, PanelW, Ui.Height - TopBarH);
             DrawTopBar(top);
+            if (interactive) DrawUpdateBanner(); // before the view, so its buttons get the clicks
             DrawViewport(interactive);
             DrawPanel(panel);
             DrawFooter(new Rect(PanelW, Ui.Height - FooterH, Ui.Width - PanelW, FooterH));

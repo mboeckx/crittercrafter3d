@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using CritterCrafter;
+using CritterCrafter.App;
 using UnityEngine;
 
 static class Program
@@ -584,6 +585,65 @@ static class Program
             File.WriteAllBytes(Path.Combine(outDir, "icon.png"), PngWriter.Encode(icon, 256, 256));
             int opaque = icon.Count(c => c.a == 255), clear = icon.Count(c => c.a == 0);
             Check(opaque > 256 * 256 * 0.8 && clear > 0 && icon[0].a == 0 && icon[128 + 128 * 256].a == 255, $"icon drawn: rounded tile, transparent corners ({sw2.ElapsedMilliseconds} ms)");
+        }
+
+        Console.WriteLine("Auto updater");
+        {
+            const string json = @"{ ""url"": ""x"", ""html_url"": ""https://github.com/o/r/releases/tag/v0.6.0"", ""tag_name"": ""v0.6.0"",
+                ""name"": ""Critter Crafter 0.6.0"", ""draft"": false, ""prerelease"": false, ""body"": ""line 1\nline \u00e9 \""q\"""",
+                ""author"": { ""login"": ""someone"", ""id"": 12 }, ""reactions"": null,
+                ""assets"": [ { ""name"": ""CritterCrafter-0.6.0-Windows.zip"", ""size"": 52428800, ""browser_download_url"": ""https://example.invalid/w.zip"" },
+                              { ""name"": ""CritterCrafter-0.6.0-Linux.zip"", ""size"": 1.5e7, ""browser_download_url"": ""https://example.invalid/l.zip"" } ] }";
+            var rel = Updater.ParseRelease(json);
+            Check(rel.Version == "0.6.0" && rel.assets.Count == 2 && rel.assets[0].size == 52428800 && rel.notes == "line 1\nline \u00e9 \"q\"", "a GitHub release is read (tag, assets, escaped notes)");
+            Check(Updater.PickAsset(rel, Updater.Platform.Windows)?.url == "https://example.invalid/w.zip" && Updater.PickAsset(rel, Updater.Platform.MacOS) == null,
+                "the download for this system is picked, and none when there is none");
+            bool order = Updater.CompareVersions("0.10.0", "0.9.9") > 0 && Updater.CompareVersions("v1.0", "1.0.0") == 0 && Updater.CompareVersions("1.0.0-beta", "1.0.0") < 0
+                && Updater.CompareVersions("1.0.0-beta.2", "1.0.0-beta.1") > 0 && Updater.CompareVersions("0.5.0", "0.5.1") < 0;
+            Check(order, "versions compare by number, not as text, and pre-releases come first");
+            rel.prerelease = true;
+            Check(Updater.IsUpdate(new Updater.Release { tag = "v0.6.0" }, "0.5.0") && !Updater.IsUpdate(rel, "0.5.0") && !Updater.IsUpdate(new Updater.Release { tag = "v0.5.0" }, "0.5.0"),
+                "only newer, published, non-test releases count as updates");
+
+            var win = Updater.InstallScript(Updater.Platform.Windows, 4242, @"C:\t\new", "Critter Crafter.exe", @"C:\Games\100% Critter", "Critter Crafter.exe", @"C:\t");
+            Check(win.Contains("PID eq 4242") && win.Contains(@"set ""DST=C:\Games\100%% Critter""") && win.Contains("robocopy") && win.Contains("if errorlevel 8 goto failed")
+                && win.Contains(@"start """" ""%DST%\Critter Crafter.exe"" --updated") && win.Contains("\r\n"), "the Windows install script waits, copies, restarts, and escapes % in paths");
+
+            if (Environment.OSVersion.Platform == PlatformID.Unix && File.Exists("/bin/sh"))
+            {
+                // real run of the Linux script: old install, new download in a wrapping folder, odd folder names
+                string root = Path.Combine(Path.GetTempPath(), "critter-update-test-" + Guid.NewGuid().ToString("N"));
+                string install = Path.Combine(root, "it's here"), cleanup = Path.Combine(root, "update"), marker = Path.Combine(root, "launched.txt");
+                Directory.CreateDirectory(Path.Combine(install, "Critter Crafter_Data"));
+                File.WriteAllText(Path.Combine(install, "Critter Crafter.x86_64"), "#!/bin/sh\necho old > '" + marker + "'\n");
+                File.WriteAllText(Path.Combine(install, "Critter Crafter_Data", "level0"), "old");
+                File.WriteAllText(Path.Combine(install, "Critter Crafter_Data", "stale.txt"), "kept");
+                var stage = Path.Combine(root, "stage", "wrap");
+                Directory.CreateDirectory(Path.Combine(stage, "Critter Crafter_Data"));
+                File.WriteAllText(Path.Combine(stage, "Critter Crafter.x86_64"), "#!/bin/sh\necho \"new $1\" > '" + marker + "'\n");
+                File.WriteAllText(Path.Combine(stage, "Critter Crafter_Data", "level0"), "new");
+                Directory.CreateDirectory(cleanup);
+                string zip = Path.Combine(cleanup, "CritterCrafter-0.6.0-Linux.zip");
+                System.IO.Compression.ZipFile.CreateFromDirectory(Path.Combine(root, "stage"), zip);
+                System.IO.Compression.ZipFile.ExtractToDirectory(zip, Path.Combine(cleanup, "new"));
+                bool found = Updater.FindApp(Path.Combine(cleanup, "new"), Updater.Platform.Linux, out var srcFolder, out var app);
+                Check(found && app == "Critter Crafter.x86_64" && srcFolder.EndsWith("wrap"), "the app is found inside the download's wrapping folder");
+                var waitFor = Process.Start(new ProcessStartInfo("/bin/sleep", "1") { UseShellExecute = false });
+                var sw3 = Stopwatch.StartNew();
+                string script = Path.Combine(root, Updater.ScriptName(Updater.Platform.Linux));
+                File.WriteAllText(script, Updater.InstallScript(Updater.Platform.Linux, waitFor.Id, srcFolder, app, install, "Critter Crafter.x86_64", cleanup));
+                using (var sh = Process.Start(new ProcessStartInfo("/bin/sh", "\"" + script + "\"") { UseShellExecute = false })) sh.WaitForExit(20000);
+                long waited = sw3.ElapsedMilliseconds;
+                for (int i = 0; i < 50 && !File.Exists(marker); i++) System.Threading.Thread.Sleep(100);
+                System.Threading.Thread.Sleep(100);
+                string launched = File.Exists(marker) ? File.ReadAllText(marker).Trim() : "(not started)";
+                Check(waited >= 800, $"the script waits for the app to close ({waited} ms)");
+                Check(File.ReadAllText(Path.Combine(install, "Critter Crafter_Data", "level0")) == "new" && File.Exists(Path.Combine(install, "Critter Crafter_Data", "stale.txt")),
+                    "the new files replace the old ones in place");
+                Check(launched == "new --updated", $"the new version is started with --updated ({launched})");
+                Check(!Directory.Exists(cleanup), "the download is removed afterwards");
+                try { Directory.Delete(root, true); } catch { }
+            }
         }
 
         Console.WriteLine("Mouths: styles, bones, poses");

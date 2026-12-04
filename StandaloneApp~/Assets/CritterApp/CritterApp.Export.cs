@@ -50,6 +50,8 @@ namespace CritterCrafter.App
             if (Ui.Btn("show creatures folder")) Files.Reveal(Files.Creatures);
             GUILayout.EndHorizontal();
 
+            DrawUpdateSettings();
+
             Ui.Section("licence");
             Ui.Note("Everything you make here is yours, commercial games included. The built-in shapes are made by code, " +
                     "not taken from anyone's art. Meshes you import yourself keep their own licence.");
