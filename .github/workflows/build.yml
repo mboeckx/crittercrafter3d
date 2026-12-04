@@ -4,11 +4,12 @@
 #   push to main  -> tests, then builds, published as the release v<package.json version>
 #   manual run    -> tests and builds (artifacts only)
 #
-# Unity builds need three repository secrets (Settings > Secrets and variables > Actions):
-#   UNITY_LICENSE   the contents of your Unity .ulf licence file
-#   UNITY_EMAIL     your Unity ID e-mail
-#   UNITY_PASSWORD  your Unity ID password
-# Without them (and on pull requests from forks, which can't see secrets) only the tests run.
+# Unity builds need repository secrets (Settings > Secrets and variables > Actions):
+#   UNITY_EMAIL     Unity ID e-mail      } enough for a Personal (free) licence
+#   UNITY_PASSWORD  Unity ID password    } (use a CI-only Unity account without two-factor sign-in)
+#   UNITY_SERIAL    optional, only for a Plus/Pro seat
+# GameCI activates the licence for each build and returns the seat afterwards.
+# Without the secrets (and on pull requests from forks, which can't see secrets) only the tests run.
 
 name: Build
 
@@ -74,15 +75,14 @@ jobs:
     steps:
       - id: check
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
         run: |
-          if [ -n "$UNITY_LICENSE" ] && [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ]; then
+          if [ -n "$UNITY_EMAIL" ] && [ -n "$UNITY_PASSWORD" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
             echo "ok=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::UNITY_LICENSE, UNITY_EMAIL or UNITY_PASSWORD is not set, so the app builds are skipped."
+            echo "::notice::UNITY_EMAIL or UNITY_PASSWORD is not set, so the app builds are skipped."
           fi
 
   build:
@@ -92,6 +92,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # One at a time: a Personal licence has a limited number of seats, and each build holds one.
+      max-parallel: 1
       matrix:
         include:
           - { name: Windows, targetPlatform: StandaloneWindows64 }
@@ -111,14 +113,17 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
-      - uses: game-ci/unity-builder@v4
+      - uses: game-ci/unity-builder@v6
         env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         with:
+          # The game-ci CLI release that does the work; personal activation and seat return need v0.1.66 or newer.
+          cliVersion: v0.1.77
           projectPath: StandaloneApp~
           targetPlatform: ${{ matrix.targetPlatform }}
+          buildsPath: build
           buildName: CritterCrafter
           buildMethod: CritterCrafter.App.EditorTools.CritterAppBuild.BuildForCI
           # Unity 6.6 editor images are only published in GameCI's image series 4.
