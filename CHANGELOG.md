@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.0
+- **Auto updater** in the desktop app. At start (at most twice a day, can be switched off) it looks for a newer release on GitHub and shows a banner: *update now* downloads the zip for your system, the app restarts, and a small script swaps the files once it has closed, then starts the new version. *What's new* opens the release, *skip this version* stops asking about that one. The Export step shows the version and has *check now*. If the app's folder can't be written to, or the release has no download for your system, it opens the release page instead.
+- The app's version now follows `package.json`.
+
 ## 0.5.0
 - New shapes: a configurable **lightning bolt** (zigzag count, angle, thickness, taper), **draw in the air** (a stroke drawn in the viewport becomes a tube, thinner at the ends if you like) and **draw a shape** (draw an outline on a pad and it is pulled up into a solid of the height you choose; you can also reshape an existing sketch).
 - Every shape can **bend** and **taper at the top**, separately in X and Z (a cone, a tapered capsule, a shape half as wide at the top but full width at the bottom).
