@@ -15,6 +15,21 @@ namespace CritterCrafter
     {
         const int Block = 4;
 
+        /// <summary>
+        /// The grid resolution to mesh a scene at: the chosen quality, raised (up to twice as fine, at most
+        /// <paramref name="cap"/>) when some part is thinner than about four grid cells, so small and thin parts
+        /// don't come out blocky.
+        /// </summary>
+        public static int DetailResolution(SdfScene scene, int quality, int cap = 320)
+        {
+            if (scene == null || scene.IsEmpty) return quality;
+            float extent = MaxComp(scene.bounds.size);
+            float feature = scene.MinFeatureSize;
+            if (!(extent > 0f) || !(feature > 0f) || float.IsInfinity(feature)) return quality;
+            int needed = (int)Math.Ceiling(extent / feature * 4f);
+            return Math.Max(quality, Math.Min(Math.Min(needed, quality * 2), cap));
+        }
+
         public static MeshData Build(SdfScene scene, int resolution, float hardEdgeAngle = 50f, CancellationToken ct = default)
         {
             var mesh = new MeshData();
@@ -190,6 +205,19 @@ namespace CritterCrafter
                 var pa = cmin + new Vector3((ca & 1) * cell, ((ca >> 1) & 1) * cell, ((ca >> 2) & 1) * cell);
                 var pb = cmin + new Vector3((cb & 1) * cell, ((cb >> 1) & 1) * cell, ((cb >> 2) & 1) * cell);
                 var p = pa + (pb - pa) * t;
+                if (scene.IsWarped)
+                {
+                    // bent or tapered space isn't linear along an edge: home in on the real crossing
+                    float t0 = 0f, t1 = 1f, f0 = va, f1 = vb;
+                    for (int it = 0; it < 3; it++)
+                    {
+                        float fm = scene.Evaluate(p);
+                        if (Math.Abs(fm) < cell * 1e-3f) break;
+                        if ((fm < 0f) == (f0 < 0f)) { t0 = t; f0 = fm; } else { t1 = t; f1 = fm; }
+                        t = t0 + (t1 - t0) * (f0 / (f0 - f1));
+                        p = pa + (pb - pa) * t;
+                    }
+                }
                 pts[count] = p;
                 nrm[count] = scene.Gradient(p, gradH);
                 count++;
@@ -223,12 +251,12 @@ namespace CritterCrafter
                 (c02 * b0 + c12 * b1 + c22 * b2) / det);
             var v = mass + sol;
 
-            // Keep the vertex in (a slightly enlarged) cell, otherwise fall back to the mass point.
+            // Keep the vertex in (a slightly enlarged) cell. Clamping keeps a corner that lies just outside
+            // close to where it belongs; jumping back to the mass point instead made thin parts zigzag.
             float m = cell * 0.25f;
             var lo = cmin - new Vector3(m, m, m);
             var hi = cmin + new Vector3(cell + m, cell + m, cell + m);
-            if (v.x < lo.x || v.y < lo.y || v.z < lo.z || v.x > hi.x || v.y > hi.y || v.z > hi.z) return mass;
-            return v;
+            return new Vector3(Clamp(v.x, lo.x, hi.x), Clamp(v.y, lo.y, hi.y), Clamp(v.z, lo.z, hi.z));
         }
 
         /// <summary>Assigns parts, computes normals and splits vertices along hard edges.</summary>

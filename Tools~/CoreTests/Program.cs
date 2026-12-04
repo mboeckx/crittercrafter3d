@@ -95,6 +95,7 @@ static class Program
         var body = DualContouring.Build(scene, (int)MeshQuality.Normal, model.hardEdgeAngle);
         long tMesh = sw.ElapsedMilliseconds;
         foreach (var eye in model.eyes) body.Append(EyeMesher.Build(eye));
+        foreach (var mo in model.mouths) body.Append(MouthMesher.Build(mo));
         Check(body.VertexCount > 1000, $"mesh built: {body.VertexCount} verts, {body.TriangleCount} tris in {tMesh} ms");
         Check(body.partIds.All(id => id >= 0), "every vertex owned by a part");
         sw.Restart();
@@ -303,6 +304,8 @@ static class Program
             Check(DualContouring.Build(rebuilt, 48, om.hardEdgeAngle, default).VertexCount > 0, "edited creature still meshes");
         }
 
+        NewFeatureTests(outDir);
+
         Console.WriteLine("glTF export");
         {
             var gm = model.Clone();
@@ -327,6 +330,197 @@ static class Program
 
         Console.WriteLine(_fail == 0 ? "ALL PASSED" : $"{_fail} FAILED");
         return _fail == 0 ? 0 : 1;
+    }
+
+    class Built { public SdfScene scene; public MeshData mesh; public PaintCanvas canvas; public Rig rig; public VertexWeights[] weights; }
+    static Built BuildAll(CritterModel m, int res, int tex)
+    {
+        var scene = new SdfScene(m);
+        var body = DualContouring.Build(scene, res, m.hardEdgeAngle);
+        foreach (var e in m.eyes) body.Append(EyeMesher.Build(e));
+        foreach (var mo in m.mouths) body.Append(MouthMesher.Build(mo));
+        var uv = UvUnwrapper.Unwrap(body, tex);
+        var canvas = PaintCanvas.Build(scene, uv, tex);
+        canvas.BakeAll(m);
+        var rig = Rig.Build(m);
+        return new Built { scene = scene, mesh = uv, canvas = canvas, rig = rig, weights = Skinning.Compute(m, scene, uv, rig) };
+    }
+
+    static bool Near(Color a, Color b, float tol) => Math.Abs(a.r - b.r) < tol && Math.Abs(a.g - b.g) < tol && Math.Abs(a.b - b.b) < tol;
+
+    static void NewFeatureTests(string outDir)
+    {
+        Console.WriteLine("Shapes: bolt, sketch, bend and taper");
+        {
+            foreach (var name in new[] { "Lightning Bolt", "Sketch", "Cone", "Capsule" })
+            {
+                var entry = ShapeLibrary.Entries.FirstOrDefault(e => e.name == name);
+                if (entry == null) { Check(false, $"library has {name}"); continue; }
+                var m = new CritterModel();
+                var s = entry.create(m); s.position = Vector3.zero;
+                if (name == "Cone" || name == "Capsule") { s.bend = 120f; s.bendDirection = 30f; s.topTaper = new Vector2(0.5f, 0f); }
+                m.shapes.Add(s);
+                var sc = new SdfScene(m);
+                var mesh = DualContouring.Build(sc, 64, m.hardEdgeAngle, default);
+                Check(mesh.VertexCount > 100, $"{name}{(s.HasDeform ? " (bent + tapered)" : "")} meshes ({mesh.TriangleCount} tris)");
+                // every vertex sits on the surface: the field is close to zero there
+                float worst = 0f;
+                for (int v = 0; v < mesh.VertexCount; v += 7) worst = Math.Max(worst, Math.Abs(sc.Evaluate(mesh.vertices[v])));
+                Check(worst < 0.05f, $"{name} vertices lie on the surface (worst {worst:0.0000})");
+            }
+            var bent = new ShapeNode { type = ShapeType.Capsule, scale = new Vector3(0.2f, 1f, 0.2f), bend = 90f };
+            Check(bent.HasDeform && !new ShapeNode().HasDeform, "bend marks a shape as deformed, a plain one is not");
+        }
+
+        Console.WriteLine("Painting: brush shapes, eraser, colour-limited eraser, gradient");
+        {
+            var m = new CritterModel();
+            var s = ShapeLibrary.NewShape(m, ShapeType.Sphere, "Ball"); s.position = Vector3.zero; s.scale = Vector3.one; s.color = new Color(0.5f, 0.7f, 0.4f); m.shapes.Add(s);
+            var b = BuildAll(m, 48, 256);
+            var front = new Vector3(0, 0, 0.5f); var top = new Vector3(0, 0.5f, 0); var bottom = new Vector3(0, -0.5f, 0);
+            b.canvas.TrySample(front, s.id, out var baseCol);
+            Check(Near(baseCol, s.color, 0.05f), "unpainted texel shows the part colour");
+            var red = new Color(0.9f, 0.1f, 0.1f, 1f); var blue = new Color(0.1f, 0.2f, 0.9f, 1f);
+            PaintDab Dab(Vector3 at, Color c, BrushShape shape = BrushShape.Round) =>
+                new PaintDab { anchorPartId = s.id, filterPartId = -1, localPos = at, radius = 0.15f, hardness = 1f, color = c, shape = shape,
+                               localNormal = at.normalized, localAxis = Vector3.up, seed = 3 };
+            foreach (BrushShape shape in Enum.GetValues(typeof(BrushShape)))
+            {
+                m.paint.dabs.Clear(); m.paint.dabs.Add(Dab(front, red, shape));
+                b.canvas.BakeAll(m);
+                b.canvas.TrySample(front, s.id, out var c);
+                // spray is speckled: its centre only has to lean red
+                Check(shape == BrushShape.Spray ? c.r > baseCol.r : Near(c, red, 0.08f), $"{shape.ToString().ToLowerInvariant()} brush paints its centre");
+            }
+            m.paint.dabs.Clear();
+            m.paint.dabs.Add(Dab(front, red)); m.paint.dabs.Add(Dab(top, blue));
+            var erase = Dab(front, Color.white); erase.kind = PaintKind.Erase; erase.radius = 0.2f;
+            m.paint.dabs.Add(erase);
+            b.canvas.BakeAll(m);
+            b.canvas.TrySample(front, s.id, out var afterErase);
+            Check(Near(afterErase, baseCol, 0.05f), "eraser brings back the colour underneath");
+            m.paint.dabs.RemoveAt(m.paint.dabs.Count - 1);
+            var only = Dab(Vector3.zero, Color.white); only.kind = PaintKind.Erase; only.radius = 2f; only.matchColor = blue; only.matchTolerance = 0.2f;
+            m.paint.dabs.Add(only);
+            b.canvas.BakeAll(m);
+            b.canvas.TrySample(front, s.id, out var keptRed); b.canvas.TrySample(top, s.id, out var goneBlue);
+            Check(Near(keptRed, red, 0.08f) && Near(goneBlue, baseCol, 0.08f), "colour-limited eraser only removes the chosen colour");
+            m.paint.dabs.Clear();
+            m.paint.dabs.Add(PaintDab.Gradient(s.id, -1, bottom, top, Color.black, Color.white, GradientForm.Linear));
+            b.canvas.BakeAll(m);
+            b.canvas.TrySample(bottom + new Vector3(0, 0.02f, 0), s.id, out var lo); b.canvas.TrySample(top - new Vector3(0, 0.02f, 0), s.id, out var hi);
+            b.canvas.TrySample(front, s.id, out var mid);
+            Check(lo.r < 0.15f && hi.r > 0.85f && mid.r > 0.3f && mid.r < 0.7f, $"gradient runs from start to end colour ({lo.r:0.00} / {mid.r:0.00} / {hi.r:0.00})");
+            // painting dab by dab gives the same texture as baking everything at once
+            m.paint.dabs.Clear();
+            b.canvas.BakeAll(m);
+            var dabs = new[] { Dab(front, red), Dab(top, blue, BrushShape.Star), Dab(front + new Vector3(0.1f, 0, 0), Color.white) };
+            dabs[2].kind = PaintKind.Erase;
+            foreach (var d in dabs) { m.paint.dabs.Add(d); b.canvas.ApplyDab(m, d, out _); }
+            var incremental = b.canvas.ToColor32();
+            b.canvas.BakeAll(m);
+            var full = b.canvas.ToColor32();
+            int diff = 0; for (int i = 0; i < full.Length; i++) if (Math.Abs(full[i].r - incremental[i].r) > 1 || Math.Abs(full[i].g - incremental[i].g) > 1 || Math.Abs(full[i].b - incremental[i].b) > 1) diff++;
+            Check(diff == 0, $"incremental painting matches a full bake ({diff} texels differ)");
+        }
+
+        Console.WriteLine("Eyes: every style meshes and has an icon");
+        foreach (EyeStyle st in Enum.GetValues(typeof(EyeStyle)))
+        {
+            var e = new EyeNode { style = st }; CritterOps.ApplyEyeStyleDefaults(e);
+            var mesh = EyeMesher.Build(e);
+            var icon = IconRaster.Eye(st, Color.black, 32);
+            Check(mesh.VertexCount > 0 && icon.Any(c => c.a > 0), $"{st.ToString().ToLowerInvariant()} eye");
+        }
+
+        Console.WriteLine("Drawing: strokes to tubes, outlines and bones");
+        {
+            var m = new CritterModel();
+            var stroke = Enumerable.Range(0, 40).Select(i => new Vector3(i * 0.02f, Mathf.Sin(i * 0.15f) * 0.1f, 0)).ToList();
+            var tube = CritterOps.SplineFromStroke(m, stroke, 0.05f, 1f);
+            Check(tube != null && tube.splinePoints.Count >= 2 && tube.splinePoints[0].radius < tube.splinePoints[tube.splinePoints.Count / 2].radius,
+                "a stroke becomes a spline that is thinner at the ends");
+            var circle = Enumerable.Range(0, 50).Select(i => new Vector2(Mathf.Cos(i * 0.1257f) * 30f + 100f, Mathf.Sin(i * 0.1257f) * 20f)).ToList();
+            var outline = CritterOps.OutlineFromDrawing(circle, out var size);
+            Check(outline != null && outline.All(p => Math.Abs(p.x) <= 0.5001f && Math.Abs(p.y) <= 0.5001f) && Math.Abs(size.x / size.y - 1.5f) < 0.1f,
+                "a drawn outline is fitted into the unit square and keeps its proportions");
+            var sketch = CritterOps.SketchFromDrawing(m, circle, 0.01f, 0.2f);
+            m.shapes.Add(sketch);
+            Check(sketch != null && Math.Abs(sketch.scale.x - 0.6f) < 0.06f && DualContouring.Build(new SdfScene(m), 48, 50f, default).VertexCount > 0,
+                "a drawn outline becomes a sketch shape of the drawn size");
+            int before = m.bones.Count;
+            var chain = CritterOps.BonesFromStroke(m, null, stroke, 5);
+            Check(chain.Count >= 5 && chain.Skip(1).Select((bn, i) => bn.parentId == chain[i].id).All(x => x), "a stroke becomes a parented chain of bones");
+        }
+
+        Console.WriteLine("Auto rig from part tags");
+        {
+            var m = SampleCritters.Blobby();
+            int tagged = AutoRig.GuessRoles(m);
+            Check(tagged > 0 && m.shapes.Count(x => x.role == PartRole.Leg) == 4 && m.shapes.Any(x => x.role == PartRole.Head), $"tags guessed from names and eyes ({tagged})");
+            var r = AutoRig.Build(m);
+            var names = m.bones.Select(x => x.name).ToList();
+            Check(r.bonesAdded > 10 && names.Contains("Hips") && names.Contains("Head") && names.Count(n => n.Contains("Knee")) == 4, $"skeleton built ({r.bonesAdded} bones)");
+            var kneeL = m.bones.First(x => x.name.Contains("Knee") && x.name.EndsWith(".L"));
+            Check(kneeL.joint == JointType.Hinge && kneeL.mirrorPartnerId >= 0, "knees are hinges paired left and right");
+            Check(m.eyes.All(e => m.FindBone(e.boneId)?.name == "Head"), "eyes ride on the head");
+            var b = BuildAll(m, 48, 128);
+            Check(b.weights.Length == b.mesh.VertexCount && b.rig.bones.Count > r.bonesAdded, "the auto-rigged creature skins");
+        }
+
+        Console.WriteLine("Mouths: styles, bones, poses");
+        {
+            foreach (MouthStyle st in Enum.GetValues(typeof(MouthStyle)))
+            {
+                var mo = new MouthNode { id = 1, style = st }; MouthMesher.ApplyStyleDefaults(mo);
+                var mesh = MouthMesher.Build(mo);
+                bool roles = mesh.eyeRole.Contains(MouthMesher.Lip) && mesh.eyeRole.Contains(MouthMesher.Inside);
+                Check(mesh.VertexCount > 100 && roles && IconRaster.Mouth(st, Color.black, 32).Any(c => c.a > 0), $"{st.ToString().ToLowerInvariant()} mouth");
+            }
+            var m = new CritterModel();
+            var head = ShapeLibrary.NewShape(m, ShapeType.Sphere, "Head"); head.position = new Vector3(0, 1, 0); head.scale = Vector3.one * 0.8f; m.shapes.Add(head);
+            var hit = new MeshHit { point = new Vector3(0, 0.95f, 0.4f), normal = Vector3.forward, partId = head.id };
+            var mouth = CritterOps.PlaceMouth(m, MouthStyle.Toothy, hit, Vector3.zero);
+            Check(new[] { mouth.upperBoneId, mouth.lowerBoneId, mouth.cornerLBoneId, mouth.cornerRBoneId }.All(id => m.FindBone(id) != null), "a placed mouth gets its four bones");
+            mouth.position += new Vector3(0, 0.05f, 0);
+            CritterOps.SyncAllMouths(m);
+            Check(Math.Abs(m.FindBone(mouth.upperBoneId).position.y - MouthMesher.BonePositions(mouth)[0].y) < 1e-5f && m.bones.Count == 5, "moving the mouth moves its bones (no duplicates)");
+            bool round = true;
+            foreach (var (pname, shape) in MouthMesher.Presets)
+            {
+                var off = MouthMesher.PoseFor(mouth, shape);
+                var back = MouthMesher.ShapeOf(mouth, off[0], off[1], off[2], off[3]);
+                round &= Math.Abs(back.open - shape.open) < 1e-3f && Math.Abs(back.wide - shape.wide) < 1e-3f && Math.Abs(back.smile - shape.smile) < 1e-3f && Math.Abs(back.round - shape.round) < 1e-3f;
+            }
+            Check(round, "every speech preset survives a trip through bone poses");
+            var b = BuildAll(m, 48, 128);
+            int lowerIdx = b.rig.boneIdToIndex[mouth.lowerBoneId];
+            bool bodyClean = true, mouthUses = false;
+            for (int v = 0; v < b.mesh.VertexCount; v++)
+            {
+                var w = b.weights[v];
+                bool usesLower = (w.b0 == lowerIdx && w.w0 > 0) || (w.b1 == lowerIdx && w.w1 > 0) || (w.b2 == lowerIdx && w.w2 > 0) || (w.b3 == lowerIdx && w.w3 > 0);
+                if (CritterModel.IsMouthPart(b.mesh.partIds[v])) mouthUses |= usesLower; else bodyClean &= !usesLower;
+            }
+            Check(mouthUses && bodyClean, "mouth bones move the mouth and never the body around it");
+            var pose = new Dictionary<int, BonePose>();
+            BonePose P(int id) { if (!pose.TryGetValue(id, out var bp)) pose[id] = bp = new BonePose { boneId = id }; return bp; }
+            CritterOps.SetMouthShape(mouth, MouthMesher.Presets.First(x => x.name == "scream").shape, P);
+            Check(P(mouth.lowerBoneId).offset.y < -0.01f && Math.Abs(CritterOps.GetMouthShape(mouth, P).open - 1f) < 1e-3f, "a scream drops the lower lip and reads back as wide open");
+            var clip = new CritterClip { name = "Talk", length = 1f };
+            clip.keys.Add(new AnimKeyframe { time = 0f, poses = m.bones.Select(x => new BonePose { boneId = x.id }).ToList() });
+            clip.keys.Add(new AnimKeyframe { time = 1f, poses = m.bones.Select(x => P(x.id).Clone()).ToList() });
+            m.clips.Add(clip);
+            var half = AnimSampler.Sample(clip, mouth.lowerBoneId, 0.5f);
+            Check(half.offset.y < 0 && half.offset.y > P(mouth.lowerBoneId).offset.y, "mouth poses blend between keys");
+            var png = PngWriter.Encode(b.canvas.ToColor32(), b.canvas.size, b.canvas.size);
+            var glb = GltfWriter.Write(new GltfWriter.Input { name = "Mouth", model = m, mesh = b.mesh, weights = b.weights, rig = b.rig, png = png });
+            File.WriteAllBytes(Path.Combine(outDir, "mouth.glb"), glb);
+            File.WriteAllBytes(Path.Combine(outDir, "mouth.png"), png);
+            Check(glb.Length > 1000, "a talking creature exports");
+            CritterOps.DeleteMouth(m, mouth);
+            Check(m.bones.Count == 1 && m.clips[0].keys.All(k => k.poses.All(p => m.FindBone(p.boneId) != null)), "deleting a mouth removes its bones and their keys");
+        }
     }
 
     // Contact sheet of every library icon on the dark-skin tile colour (top) and light-skin tile colour (bottom).

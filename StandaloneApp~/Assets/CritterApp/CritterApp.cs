@@ -36,13 +36,14 @@ namespace CritterCrafter.App
         bool _quitConfirmed;
 
         List<int> selShapes = new List<int>();
-        int selEye = -1, selBone = -1, selSpline = -1;
+        int selEye = -1, selBone = -1, selSpline = -1, selMouth = -1;
         bool symmetry = true;
 
         string _toast; float _toastUntil; bool _toastBad;
 
         ShapeNode SelectedShape => selShapes.Count > 0 ? M.FindShape(selShapes[0]) : null;
         EyeNode SelectedEye => selEye >= 0 ? M.FindEye(selEye) : null;
+        MouthNode SelectedMouth => selMouth >= 0 ? M.FindMouth(selMouth) : null;
         BoneNode SelectedBone => selBone >= 0 ? M.FindBone(selBone) : null;
 
         static T FindAny<T>() where T : UnityEngine.Object
@@ -91,7 +92,9 @@ namespace CritterCrafter.App
             _grid = MakeGrid();
             _preview.Rebuilt += OnRebuilt;
 
-            Ui.Scale = PlayerPrefs.HasKey("ui-scale") ? PlayerPrefs.GetFloat("ui-scale")
+            Ui.SetDark(PlayerPrefs.GetInt("dark-mode", 0) == 1);
+            ApplyTheme();
+            Ui.UserScale = Ui.Scale = PlayerPrefs.HasKey("ui-scale") ? PlayerPrefs.GetFloat("ui-scale")
                      : Mathf.Clamp(Mathf.Round((Screen.dpi > 0 ? Screen.dpi / 96f : 1f) * 4f) / 4f, 1f, 2f);
             Files.EnsureFolders();
             Application.wantsToQuit += () =>
@@ -123,7 +126,7 @@ namespace CritterCrafter.App
             var go = new GameObject("Grid");
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = CritterPreview.CreateInkMaterial(new Color32(196, 187, 174, 255));
+            mr.sharedMaterial = CritterPreview.CreateInkMaterial(Ui.GridLine);
             mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return go;
         }
@@ -139,7 +142,7 @@ namespace CritterCrafter.App
             M = m; _path = path; _name = name; _dirty = false;
             M.EnsureRootBone();
             _undo.Clear(); _redo.Clear();
-            selShapes.Clear(); selEye = selBone = selSpline = -1;
+            selShapes.Clear(); selEye = selBone = selSpline = selMouth = -1;
             _anim = null; _clipIndex = 0; _time = 0; _playing = false;
             _paintParts.Clear();
             _framePending = true;
@@ -170,6 +173,7 @@ namespace CritterCrafter.App
             _coalesce = false; _dirty = true;
             selShapes.RemoveAll(id => M.FindShape(id) == null);
             if (SelectedEye == null) selEye = -1;
+            if (SelectedMouth == null) selMouth = -1;
             if (SelectedBone == null) selBone = -1;
             _anim = null;
             Rebuild(false);
@@ -178,6 +182,7 @@ namespace CritterCrafter.App
         void Changed(bool draft = false)
         {
             _dirty = true;
+            CritterOps.SyncAllMouths(M);   // mouth bones follow their mouth
             Rebuild(draft);
         }
 
@@ -283,8 +288,13 @@ namespace CritterCrafter.App
             bool mod = e.control || e.command;
             switch (e.keyCode)
             {
+                case KeyCode.Equals when mod: case KeyCode.Plus when mod: case KeyCode.KeypadPlus when mod: SetUiScale(Ui.UserScale + 0.25f); break;
+                case KeyCode.Minus when mod: case KeyCode.KeypadMinus when mod: SetUiScale(Ui.UserScale - 0.25f); break;
+                case KeyCode.Alpha0 when mod: case KeyCode.Keypad0 when mod: SetUiScale(1f); break;
                 case KeyCode.Z when mod && e.shift: Redo(); break;
                 case KeyCode.Z when mod: Undo(); break;
+                case KeyCode.C when mod && _step == Step.Animate && Clip != null: CopyKey(Clip); break;
+                case KeyCode.V when mod && _step == Step.Animate && Clip != null: PasteKey(Clip); break;
                 case KeyCode.Y when mod: Redo(); break;
                 case KeyCode.S when mod: Save(e.shift); break;
                 case KeyCode.O when mod: OpenDialog(DialogKind.Open); break;
@@ -295,6 +305,7 @@ namespace CritterCrafter.App
                 case KeyCode.W: _gizmoMode = Gizmo.Mode.Move; break;
                 case KeyCode.E: _gizmoMode = Gizmo.Mode.Rotate; break;
                 case KeyCode.R: _gizmoMode = Gizmo.Mode.Scale; break;
+                case KeyCode.Y: _gizmoMode = Gizmo.Mode.All; break;
                 case KeyCode.F: FrameCreature(); break;
                 case KeyCode.Escape: _placing = null; break;
                 case KeyCode.LeftBracket: ScaleBrush(0.85f); break;
@@ -310,8 +321,8 @@ namespace CritterCrafter.App
 
         void ScaleBrush(float f)
         {
-            if (_step == Step.Sculpt) _brushRadius = Mathf.Clamp(_brushRadius * f, 0.01f, 1f);
-            if (_step == Step.Paint) _paintRadius = Mathf.Clamp(_paintRadius * f, 0.005f, 0.5f);
+            if (_step == Step.Sculpt) _brushRadius = Mathf.Clamp(_brushRadius * f, SculptMin, SculptMax);
+            if (_step == Step.Paint) _paintRadius = Mathf.Clamp(_paintRadius * f, PaintMin, PaintMax);
         }
 
         void GoTo(Step s)
@@ -331,9 +342,21 @@ namespace CritterCrafter.App
             Ui.Rect(r, Ui.Paper);
             Ui.Rect(new Rect(r.x, r.yMax - 2, r.width, 2), Ui.Clay);
             GUI.Label(new Rect(14, 9, 140, 22), "critter crafter", Ui.Title);
-            GUI.Label(new Rect(150, 11, 300, 20), "/  " + _name + (_dirty ? "  *" : ""), Ui.MutedLabel);
+            float left = Mathf.Min(460f, Mathf.Max(160f, r.width - 560f));
+            if (left > 200f) GUI.Label(new Rect(150, 11, left - 160f, 20), "/  " + _name + (_dirty ? "  *" : ""), Ui.MutedLabel);
 
-            GUILayout.BeginArea(new Rect(r.x + 460, r.y + 6, r.width - 470, 28));
+            // the ui-size button sits at a fixed spot on the right, so it can always be reached
+            var uiBtn = new Rect(r.xMax - 82, r.y + 6, 72, 26);
+            string scaleText = Mathf.Approximately(Ui.UserScale, 1f) ? "ui 1x" : $"ui {Ui.UserScale:0.##}x";
+            if (!Mathf.Approximately(Ui.Scale, Ui.UserScale)) scaleText += "*";
+            if (GUI.Button(uiBtn, new GUIContent(scaleText, "Interface size (ctrl + / ctrl - / ctrl 0). * = shrunk to fit the window."), Ui.Button))
+                SetUiScale(Ui.UserScale >= 2f ? 1f : Ui.UserScale + 0.25f);
+
+            var themeBtn = new Rect(uiBtn.x - 62, r.y + 6, 56, 26);
+            if (GUI.Button(themeBtn, new GUIContent(Ui.Dark ? "light" : "dark", "Switch between light and dark mode"), Ui.Button))
+                SetDarkMode(!Ui.Dark);
+
+            GUILayout.BeginArea(new Rect(r.x + left, r.y + 6, themeBtn.x - left - 8, 28));
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
             if (Ui.Btn("new")) ConfirmDiscard(() => NewCritter(false));
@@ -347,14 +370,35 @@ namespace CritterCrafter.App
             GUI.enabled &= _redo.Count > 0;
             if (Ui.Btn("redo")) Redo();
             GUI.enabled = true;
-            GUILayout.Space(12);
-            if (Ui.Btn(Mathf.Approximately(Ui.Scale, 1f) ? "ui 1x" : $"ui {Ui.Scale:0.##}x"))
-            {
-                Ui.Scale = Ui.Scale >= 2f ? 1f : Ui.Scale + 0.25f;
-                PlayerPrefs.SetFloat("ui-scale", Ui.Scale);
-            }
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
+        }
+
+        /// <summary>Switches light / dark mode (saved between runs).</summary>
+        void SetDarkMode(bool dark)
+        {
+            Ui.SetDark(dark);
+            PlayerPrefs.SetInt("dark-mode", dark ? 1 : 0);
+            ApplyTheme();
+        }
+
+        /// <summary>Colours outside the IMGUI styles: the 3D view background and its grid.</summary>
+        void ApplyTheme()
+        {
+            if (_vp.Cam != null) _vp.Cam.backgroundColor = Ui.ViewBg;
+            var mr = _grid != null ? _grid.GetComponent<MeshRenderer>() : null;
+            if (mr != null)
+            {
+                var old = mr.sharedMaterial;
+                mr.sharedMaterial = CritterPreview.CreateInkMaterial(Ui.GridLine);
+                if (old != null) Destroy(old);
+            }
+        }
+
+        void SetUiScale(float s)
+        {
+            Ui.UserScale = Mathf.Clamp(Mathf.Round(s * 4f) / 4f, 1f, 2f);
+            PlayerPrefs.SetFloat("ui-scale", Ui.UserScale);
         }
 
         void DrawPanel(Rect r)
@@ -425,7 +469,7 @@ namespace CritterCrafter.App
             {
                 case Step.Build: return _placing != null ? "click the creature to place  ·  esc cancels" : "w move  e rotate  r scale  ·  right-drag turn  ·  wheel zoom  ·  f frame";
                 case Step.Sculpt: return "drag on the creature  ·  [ ] brush size  ·  right-drag turn";
-                case Step.Skeleton: return "click a bone dot  ·  drag the arrows to move it";
+                case Step.Skeleton: return _boneDraw ? "drag to draw a chain of bones  ·  click a dot to pick the parent" : "click a bone dot  ·  drag the arrows to move it";
                 case Step.Animate: return "click a bone dot, drag the rings to pose  ·  space plays";
                 case Step.Paint: return _paintTool == PaintTool.Fill ? "click a part to fill  ·  shift-click fills all" : "drag to paint  ·  ctrl-click picks parts  ·  [ ] size";
                 default: return "right-drag turn  ·  middle-drag pan  ·  wheel zoom";
@@ -473,6 +517,7 @@ namespace CritterCrafter.App
 
         string PartName(int partId)
         {
+            if (partId >= CritterModel.MouthPartOffset) return M.FindMouth(partId - CritterModel.MouthPartOffset)?.name ?? "?";
             if (partId >= CritterModel.EyePartOffset) return M.FindEye(partId - CritterModel.EyePartOffset)?.name ?? "?";
             return M.FindShape(partId)?.name ?? "?";
         }

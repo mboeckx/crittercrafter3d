@@ -136,6 +136,14 @@ namespace CritterCrafter.EditorTools
             _autoKey = EditorGUILayout.ToggleLeft("Auto-key (every pose change is recorded immediately)", _autoKey);
             if (_poseDirty && !_autoKey) CritterStyles.Attention("This pose has changes that are not keyed yet.");
 
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button(new GUIContent("copy key", "Copies the keyframe here (or the current pose)"))) CopyKey(clip);
+                using (new EditorGUI.DisabledScope(_keyClipboard == null))
+                    if (GUILayout.Button(new GUIContent("paste key here", "Puts the copied keyframe at the current time"))) PasteKey(clip);
+            }
+            CritterStyles.Note("Drag a key on the timeline to move it.");
+
             if (clip.keys.Count > 0)
             {
                 Header("Keyframes");
@@ -162,6 +170,8 @@ namespace CritterCrafter.EditorTools
                 if (GUILayout.Button("reset pose")) { foreach (var b in M.bones) _anim[b.id] = new BonePose { boneId = b.id }; PoseEdited(); }
             }
 
+            if (M.mouths.Count > 0) DrawMouthPose();
+
             // ---- blink
             Header("Eye blinking (independent of keyframes)");
             EditorGUI.BeginChangeCheck();
@@ -185,6 +195,59 @@ namespace CritterCrafter.EditorTools
             }
             _previewBlink = EditorGUILayout.ToggleLeft("Preview blinking in the Scene view", _previewBlink);
             if (!_previewBlink) ApplyCurrentPose();
+        }
+
+        [SerializeField] int _mouthIndex;
+        static readonly string[] MouthPresetNames = MouthMesher.Presets.Select(p => p.name).ToArray();
+
+        void DrawMouthPose()
+        {
+            Header("Mouth");
+            if (M.mouths.Count > 1)
+                _mouthIndex = EditorGUILayout.Popup("Mouth", Mathf.Clamp(_mouthIndex, 0, M.mouths.Count - 1), M.mouths.Select(x => x.name).ToArray());
+            var mo = M.mouths[Mathf.Clamp(_mouthIndex, 0, M.mouths.Count - 1)];
+            CritterStyles.Note("Pick a sound or a face, or shape the mouth with the sliders, then key it like any pose.");
+            int preset = GUILayout.SelectionGrid(-1, MouthPresetNames, 4);
+            var cur = CritterOps.GetMouthShape(mo, PoseOf);
+            EditorGUI.BeginChangeCheck();
+            var sh = cur;
+            sh.open = EditorGUILayout.Slider("Open", cur.open, 0f, 1f);
+            sh.wide = EditorGUILayout.Slider("Wide", cur.wide, -1f, 1f);
+            sh.smile = EditorGUILayout.Slider("Smile", cur.smile, -1f, 1f);
+            sh.round = EditorGUILayout.Slider("Round (oo)", cur.round, 0f, 1f);
+            bool changed = EditorGUI.EndChangeCheck();
+            bool rest = GUILayout.Button("rest mouth");
+            if (preset >= 0) sh = MouthMesher.Presets[preset].shape;
+            if (rest) sh = MouthMesher.Shape.Rest(mo);
+            if (changed || preset >= 0 || rest)
+            {
+                RecordUndo("Pose mouth");
+                CritterOps.SetMouthShape(mo, sh, PoseOf);
+                PoseEdited();
+            }
+        }
+
+        // ---- keyframe clipboard and dragging
+
+        [System.NonSerialized] AnimKeyframe _keyClipboard;
+        [System.NonSerialized] AnimKeyframe _dragKey;
+        [System.NonSerialized] bool _dragKeyMoved;
+        float _dragKeyStartX;
+
+        void CopyKey(CritterClip clip)
+        {
+            var k = KeyAt(clip, _time);
+            _keyClipboard = new AnimKeyframe { time = _time, poses = (k != null ? k.poses : M.bones.Select(b => PoseOf(b.id))).Select(p => p.Clone()).ToList() };
+        }
+
+        void PasteKey(CritterClip clip)
+        {
+            if (_keyClipboard == null) return;
+            RecordUndo("Paste key");
+            var k = KeyAt(clip, _time);
+            if (k == null) { k = new AnimKeyframe { time = _time }; clip.keys.Add(k); }
+            k.poses = _keyClipboard.poses.Select(p => p.Clone()).ToList();
+            DataChanged(); SamplePose(); ApplyCurrentPose();
         }
 
         void DrawTimeline(CritterClip clip)
@@ -212,6 +275,31 @@ namespace CritterCrafter.EditorTools
                 EditorGUI.DrawRect(new Rect(cx - 1, r.y, 2, r.height), CritterStyles.Ink);
             }
             var e = Event.current;
+            // drag a key to move it (a click on a key just jumps to it)
+            if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
+            {
+                _dragKey = clip.keys.OrderBy(k => Mathf.Abs(r.x + r.width * k.time / Mathf.Max(clip.length, 1e-3f) - e.mousePosition.x))
+                                    .FirstOrDefault(k => Mathf.Abs(r.x + r.width * k.time / Mathf.Max(clip.length, 1e-3f) - e.mousePosition.x) < 6);
+                _dragKeyMoved = false; _dragKeyStartX = e.mousePosition.x;
+            }
+            if (_dragKey != null && e.type == EventType.MouseDrag)
+            {
+                if (!_dragKeyMoved && Mathf.Abs(e.mousePosition.x - _dragKeyStartX) > 3) { _dragKeyMoved = true; RecordUndo("Move key"); }
+                if (_dragKeyMoved)
+                {
+                    float t = Mathf.Clamp((e.mousePosition.x - r.x) / r.width * clip.length, 0, clip.length);
+                    _dragKey.time = Mathf.Round(t * 60f) / 60f;   // whole frames at 60 fps
+                    _time = _dragKey.time;
+                    SamplePose(); ApplyCurrentPose(); Repaint();
+                    e.Use();
+                    return;
+                }
+            }
+            if (e.rawType == EventType.MouseUp && _dragKey != null)
+            {
+                if (_dragKeyMoved) DataChanged();
+                _dragKey = null;
+            }
             if ((e.type == EventType.MouseDown || e.type == EventType.MouseDrag) && r.Contains(e.mousePosition))
             {
                 float t = (e.mousePosition.x - r.x) / r.width * clip.length;

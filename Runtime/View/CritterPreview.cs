@@ -23,8 +23,11 @@ namespace CritterCrafter
         {
             var b = new CritterBuild { snapshot = snapshot, resolution = resolution, textureSize = textureSize };
             b.scene = new SdfScene(snapshot);
+            // drafts (while dragging) stay at the fast resolution; final builds add detail for thin parts
+            if (resolution > (int)MeshQuality.Draft) b.resolution = resolution = DualContouring.DetailResolution(b.scene, resolution);
             var body = DualContouring.Build(b.scene, resolution, snapshot.hardEdgeAngle, ct);
             foreach (var e in snapshot.eyes) if (e.visible) body.Append(EyeMesher.Build(e));
+            if (snapshot.mouths != null) foreach (var mo in snapshot.mouths) if (mo.visible) body.Append(MouthMesher.Build(mo));
             ct.ThrowIfCancellationRequested();
             b.mesh = body.VertexCount > 0 ? UvUnwrapper.Unwrap(body, textureSize) : body;
             ct.ThrowIfCancellationRequested();

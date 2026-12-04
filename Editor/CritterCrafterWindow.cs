@@ -19,6 +19,7 @@ namespace CritterCrafter.EditorTools
         [SerializeField] Tab tab;
         [SerializeField] List<int> selShapes = new List<int>();
         [SerializeField] int selEye = -1;
+        [SerializeField] int selMouth = -1;
         [SerializeField] int selBone = -1;
         [SerializeField] int selSplinePoint = -1;
         [SerializeField] bool symmetry = true;
@@ -56,7 +57,7 @@ namespace CritterCrafter.EditorTools
         public void SetAsset(CritterAsset a)
         {
             asset = a;
-            selShapes.Clear(); selEye = -1; selBone = -1; selSplinePoint = -1;
+            selShapes.Clear(); selEye = -1; selBone = -1; selSplinePoint = -1; selMouth = -1;
             _anim = null;
             if (a != null) { a.model.EnsureRootBone(); Rebuild(false); FrameCreatureSoon(); }
         }
@@ -121,6 +122,7 @@ namespace CritterCrafter.EditorTools
         void Changed(bool draft = false)
         {
             if (asset == null) return;
+            CritterOps.SyncAllMouths(M);   // mouth bones follow their mouth
             EditorUtility.SetDirty(asset);
             Rebuild(draft);
             Repaint();
@@ -254,6 +256,7 @@ namespace CritterCrafter.EditorTools
 
         ShapeNode SelectedShape => selShapes.Count > 0 ? M.FindShape(selShapes[selShapes.Count - 1]) : null;
         EyeNode SelectedEye => selEye >= 0 ? M.FindEye(selEye) : null;
+        MouthNode SelectedMouth => selMouth >= 0 ? M.FindMouth(selMouth) : null;
         BoneNode SelectedBone => selBone >= 0 ? M.FindBone(selBone) : null;
 
         void SelectShape(int id, bool additive)
@@ -261,13 +264,19 @@ namespace CritterCrafter.EditorTools
             if (!additive) selShapes.Clear();
             if (additive && selShapes.Contains(id)) selShapes.Remove(id);
             else if (id >= 0) selShapes.Add(id);
-            selEye = -1; selSplinePoint = -1;
+            selEye = -1; selSplinePoint = -1; selMouth = -1;
             Repaint(); SceneView.RepaintAll();
         }
 
         void SelectEye(int id)
         {
-            selShapes.Clear(); selEye = id; selSplinePoint = -1;
+            selShapes.Clear(); selEye = id; selSplinePoint = -1; selMouth = -1;
+            Repaint(); SceneView.RepaintAll();
+        }
+
+        void SelectMouth(int id)
+        {
+            selShapes.Clear(); selEye = -1; selSplinePoint = -1; selMouth = id;
             Repaint(); SceneView.RepaintAll();
         }
 
@@ -340,6 +349,7 @@ namespace CritterCrafter.EditorTools
 
         string PartName(int partId)
         {
+            if (partId >= CritterModel.MouthPartOffset) return M.FindMouth(partId - CritterModel.MouthPartOffset)?.name ?? "?";
             if (partId >= CritterModel.EyePartOffset) return M.FindEye(partId - CritterModel.EyePartOffset)?.name ?? "?";
             return M.FindShape(partId)?.name ?? "?";
         }

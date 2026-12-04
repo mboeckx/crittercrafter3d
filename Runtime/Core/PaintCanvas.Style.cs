@@ -112,6 +112,19 @@ namespace CritterCrafter
             {
                 mark = new bool[W * H];
                 var crease = new bool[W * H];
+                // colour edges: a soft brush changes colour over many texels, so marking every texel that differs
+                // from its neighbour drew a wide, blurry band. Instead an edge is found by the contrast across a
+                // few texels, and only the texel where the colour changes fastest is marked (like Canny's
+                // non-maximum suppression), so the line sits on the middle of the transition and stays crisp.
+                float Grad(int x, int y, int dx, int dy, int k)
+                {
+                    int x0 = x - dx * k, y0 = y - dy * k, x1 = x + dx * k, y1 = y + dy * k;
+                    if (x0 < 0 || y0 < 0 || x1 < 0 || y1 < 0 || x0 >= size || y0 >= size || x1 >= size || y1 >= size) return 0f;
+                    int a = x0 + y0 * size, b = x1 + y1 * size, t = x + y * size;
+                    if (!_covered[a] || !_covered[b] || _chart[a] != _chart[t] || _chart[b] != _chart[t]) return 0f;
+                    return ColorDistance(_raw[a], _raw[b]);
+                }
+                const int Span = 3;
                 Parallel.For(ay0, ay1, y =>
                 {
                     for (int x = ax0; x < ax1; x++)
@@ -120,15 +133,26 @@ namespace CritterCrafter
                         if (!_covered[t]) continue;
                         bool m = wantCreases && _cavity != null && IsCreaseLine(t, x, y);
                         if (m) crease[Local(x, y)] = true;
-                        if (!m)
+                        if (!m && s.inkColorEdges)
+                        {
+                            for (int axis = 0; axis < 2 && !m; axis++)
+                            {
+                                int dx = axis == 0 ? 1 : 0, dy = 1 - dx;
+                                if (Grad(x, y, dx, dy, Span) <= 0.15f) continue;      // no real colour change here
+                                float g = Grad(x, y, dx, dy, 1);
+                                if (g <= 0.02f) continue;
+                                // the steepest texel across the change; ties go to the lower side so a hard edge gets one line
+                                if (g >= Grad(x - dx, y - dy, dx, dy, 1) && g > Grad(x + dx, y + dy, dx, dy, 1)) m = true;
+                            }
+                        }
+                        if (!m && s.inkPartEdges)
                             for (int k = 0; k < 4 && !m; k++)
                             {
                                 int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0), ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
                                 if (nx < 0 || ny < 0 || nx >= size || ny >= size) continue;
                                 int n = nx + ny * size;
                                 if (!_covered[n] || _chart[n] != _chart[t]) continue;
-                                if (s.inkColorEdges && ColorDistance(_raw[t], _raw[n]) > 0.12f) m = true;
-                                else if (s.inkPartEdges && _part[n] != _part[t] && IsLinedBorder(_part[t], _part[n], hardParts)) m = true;
+                                if (_part[n] != _part[t] && IsLinedBorder(_part[t], _part[n], hardParts)) m = true;
                             }
                         mark[Local(x, y)] = m;
                     }

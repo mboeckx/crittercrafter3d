@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using static CritterCrafter.CritterMath;
 
@@ -23,10 +24,16 @@ namespace CritterCrafter
             public float roundness, thickness, taper, angle;
             public int count;
             public Vector3[] segA, segB;
+            public Vector2[] poly;     // bolt (XY) or sketch (XZ) outline, already scaled to world size
             public float[] segRA, segRB;
             public int[] targets;      // compiled indices this cutter applies to (null = global)
             public int[] cutters;      // compiled indices of targeted cutters applied to this shape
             public MeshVolume volume;
+            public bool deformed;      // bend or top taper set
+            public float bendK;        // curvature (1/world units), signed
+            public float bendCos, bendSin;
+            public float taperX, taperZ, lip;
+            public float feature;      // world size of the shape's thinnest part (for picking a mesh resolution)
         }
 
         struct Stroke
@@ -45,6 +52,22 @@ namespace CritterCrafter
         public bool IsAdditiveAt(int index) => _shapes[index].blend == BlendMode.SmoothUnion || _shapes[index].blend == BlendMode.HardUnion;
         public float BlendRadiusAt(int index) => _shapes[index].k;
         public bool IsEmpty => _shapes.Length == 0;
+        /// <summary>True when a shape is bent or tapered, so the field is not a straight distance along grid edges.</summary>
+        public bool IsWarped { get; private set; }
+
+        /// <summary>
+        /// World size of the thinnest part of any visible shape (star points, thin rings, spline tips, flattened
+        /// shapes). The mesher uses it to add detail where a part would otherwise be thinner than a grid cell.
+        /// </summary>
+        public float MinFeatureSize
+        {
+            get
+            {
+                float f = float.MaxValue;
+                foreach (var c in _shapes) f = Math.Min(f, c.feature);
+                return f;
+            }
+        }
 
         public SdfScene(CritterModel model)
         {
@@ -78,6 +101,7 @@ namespace CritterCrafter
             }
             foreach (var kv in cuttersPerTarget) list[kv.Key].cutters = kv.Value.ToArray();
             _shapes = list.ToArray();
+            foreach (var c in _shapes) if (c.deformed) IsWarped = true;
 
             // Sculpt strokes.
             var st = new List<Stroke>();
@@ -120,13 +144,29 @@ namespace CritterCrafter
             {
                 id = s.id, type = s.type, blend = s.blend, k = Math.Max(0f, s.blendRadius),
                 xf = s.GetXform(), roundness = Math.Max(0f, s.roundness), thickness = Clamp(s.thickness, 0.01f, 0.49f),
-                taper = Clamp01(s.taper), angle = s.angle, count = Math.Max(3, s.count),
+                taper = Clamp01(s.taper), angle = s.angle, count = Math.Max(s.type == ShapeType.Bolt ? 1 : 3, s.count),
             };
             if (s.blend == BlendMode.HardUnion) c.k = 0f;
             var sc = Abs(s.scale);
             sc = new Vector3(Math.Max(sc.x, 1e-3f), Math.Max(sc.y, 1e-3f), Math.Max(sc.z, 1e-3f));
             c.xf.scale = sc;
             c.minScale = MinComp(sc);
+            if (s.HasDeform)
+            {
+                c.deformed = true;
+                float bendRad = Clamp(s.bend, -330f, 330f) * (float)Math.PI / 180f;
+                c.bendK = bendRad / sc.y;
+                double dir = s.bendDirection * Math.PI / 180.0;
+                c.bendCos = (float)Math.Cos(dir); c.bendSin = (float)Math.Sin(dir);
+                c.taperX = Clamp(s.topTaper.x, -3f, 0.97f); c.taperZ = Clamp(s.topTaper.y, -3f, 0.97f);
+                // keep distances conservative: narrowing squeezes space, a slope tilts it, bending compresses
+                // the inside of the curve
+                float narrow = Math.Min(1f, Math.Min(1f - c.taperX, 1f - c.taperZ));
+                float slope = Math.Max(Math.Abs(c.taperX), Math.Abs(c.taperZ)) * 0.5f;
+                float flareW = 1f - Math.Min(0f, Math.Min(c.taperX, c.taperZ));
+                float bendLip = Math.Max(0.15f, 1f - Math.Abs(c.bendK) * 0.55f * Math.Max(sc.x, sc.z) * flareW);
+                c.lip = Math.Max(0.05f, narrow / (float)Math.Sqrt(1f + slope * slope) * bendLip);
+            }
 
             Vector3 lmin = new Vector3(-0.5f, -0.5f, -0.5f), lmax = new Vector3(0.5f, 0.5f, 0.5f);
             if (s.type == ShapeType.ImportedMesh)
@@ -134,6 +174,14 @@ namespace CritterCrafter
                 c.volume = model.FindVolume(s.volumeId);
                 if (c.volume == null || c.volume.data == null || c.volume.data.Length == 0) return null;
                 c.volume.Values.GetHashCode(); // decode once on the main thread
+            }
+            // extruded outlines are measured in real units, so their rounded edges stay round however flat they are
+            if (s.type == ShapeType.Bolt)
+                c.poly = BoltOutline(c.count, c.angle, c.thickness, c.taper).Select(v => new Vector2(v.x * sc.x, v.y * sc.y)).ToArray();
+            if (s.type == ShapeType.Sketch)
+            {
+                var outline = s.outline != null && s.outline.Count >= 3 ? s.outline : ShapeLibrary.DefaultSketch(); // e.g. a shape switched to Sketch
+                c.poly = outline.Select(v => new Vector2(v.x * sc.x, v.y * sc.z)).ToArray();
             }
             if (s.type == ShapeType.Spline)
             {
@@ -162,8 +210,138 @@ namespace CritterCrafter
                 var w = c.xf.TransformPoint(corner);
                 wmin = Vector3.Min(wmin, w); wmax = Vector3.Max(wmax, w);
             }
+            if (c.deformed)
+            {
+                // a bent or flared shape can leave its box; a sphere around the pivot holds it
+                float flare = 1f - Math.Min(0f, Math.Min(c.taperX, c.taperZ));
+                var ext = Abs(lmax - lmin) * 0.5f;
+                var ctr = (lmax + lmin) * 0.5f;
+                float rad = Length(new Vector3(ext.x * sc.x * flare, ext.y * sc.y, ext.z * sc.z * flare)) + Length(Mul(ctr, sc));
+                var w0 = c.xf.position;
+                wmin = Vector3.Min(wmin, w0 - new Vector3(rad, rad, rad));
+                wmax = Vector3.Max(wmax, w0 + new Vector3(rad, rad, rad));
+            }
             c.bmin = wmin; c.bmax = wmax;
+            c.feature = Math.Max(1e-4f, WorldFeature(c, sc));
+            if (c.deformed)
+            {
+                // the narrowed top can be much thinner than the shape's smallest size
+                float top = Math.Min(sc.x * Math.Min(1f, 1f - c.taperX), sc.z * Math.Min(1f, 1f - c.taperZ));
+                c.feature = Math.Max(1e-4f, Math.Min(c.feature, LocalFeature(c) * Math.Max(top, 0.03f * c.minScale)));
+            }
             return c;
+        }
+
+        /// <summary>
+        /// Outline of a lightning bolt in the unit square (x, y): a zigzag band from the top down to the tip.
+        /// count = number of zigzags, angle = how far each one leans (degrees), width = band width, taper = how
+        /// sharp the bottom tip gets.
+        /// </summary>
+        public static Vector2[] BoltOutline(int count, float angle, float width, float taper)
+        {
+            int n = Math.Max(1, Math.Min(count, 12));
+            float seg = 1f / n;
+            float lean = (float)Math.Tan(Clamp(angle, 0f, 80f) * Math.PI / 180.0) * seg;
+            var pts = new Vector2[n + 1];
+            for (int i = 0; i <= n; i++) pts[i] = new Vector2((i % 2 == 0 ? -0.5f : 0.5f) * lean, 0.5f - i * seg);
+            var left = new List<Vector2>(); var right = new List<Vector2>();
+            for (int i = 0; i <= n; i++)
+            {
+                var dIn = i > 0 ? Norm(pts[i] - pts[i - 1]) : Norm(pts[1] - pts[0]);
+                var dOut = i < n ? Norm(pts[i + 1] - pts[i]) : dIn;
+                var nIn = new Vector2(-dIn.y, dIn.x); var nOut = new Vector2(-dOut.y, dOut.x);
+                var nrm = Norm(nIn + nOut);
+                float cos = Math.Max(0.35f, nrm.x * nOut.x + nrm.y * nOut.y);
+                float half = 0.5f * width * (1f - 0.94f * Clamp01(taper) * i / n); // a tiny flat tip meshes cleanly
+                var off = nrm * (half / cos);
+                left.Add(pts[i] + off);
+                right.Add(pts[i] - off);
+            }
+            right.Reverse();
+            left.AddRange(right);
+            // fit into the unit square so the shape's size is what you see
+            float maxX = 0f;
+            foreach (var p in left) maxX = Math.Max(maxX, Math.Abs(p.x));
+            if (maxX > 0.5f) for (int i = 0; i < left.Count; i++) left[i] = new Vector2(left[i].x * 0.5f / maxX, left[i].y);
+            return left.ToArray();
+        }
+
+        static Vector2 Norm(Vector2 v)
+        {
+            float l = (float)Math.Sqrt(v.x * v.x + v.y * v.y);
+            return l > 1e-8f ? new Vector2(v.x / l, v.y / l) : new Vector2(0f, -1f);
+        }
+
+        /// <summary>
+        /// Rough thinnest width of an outline: the closest two points get, among pairs that lie far apart along
+        /// the outline (so neighbours on the same edge don't count).
+        /// </summary>
+        static float OutlineFeature(Vector2[] poly)
+        {
+            if (poly == null || poly.Length < 3) return 1f;
+            int n = poly.Length;
+            var arc = new float[n + 1];
+            for (int i = 0; i < n; i++)
+            {
+                var d = poly[(i + 1) % n] - poly[i];
+                arc[i + 1] = arc[i] + (float)Math.Sqrt(d.x * d.x + d.y * d.y);
+            }
+            float total = arc[n], best = 1f;
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++)
+                {
+                    float along = arc[j] - arc[i];
+                    along = Math.Min(along, total - along);
+                    float dx = poly[i].x - poly[j].x, dy = poly[i].y - poly[j].y;
+                    float across = (float)Math.Sqrt(dx * dx + dy * dy);
+                    // only pairs where going round the outline is much longer than going straight across
+                    if (along > 2.5f * across + 0.02f) best = Math.Min(best, across);
+                }
+            return best;
+        }
+
+        /// <summary>
+        /// Thinnest part of a shape in world units. Extruded outlines (bolt, sketch, star) are thin across the
+        /// outline and separately thin in depth; mixing those up asked for far more detail than needed.
+        /// </summary>
+        static float WorldFeature(Compiled c, Vector3 sc)
+        {
+            float lf = LocalFeature(c);
+            switch (c.type)
+            {
+                case ShapeType.Bolt: return Math.Min(lf * Math.Min(sc.x, sc.y), sc.z);
+                case ShapeType.Sketch: return Math.Min(OutlineFeature(c.poly), sc.y); // poly is in world units
+                case ShapeType.Star: return Math.Min(lf * Math.Min(sc.x, sc.z), sc.y);
+                default: return lf * c.minScale;
+            }
+        }
+
+        /// <summary>Thinnest part of a shape in its own unit space.</summary>
+        static float LocalFeature(Compiled c)
+        {
+            switch (c.type)
+            {
+                case ShapeType.Star:
+                {
+                    // width of a point near its tip; more points and a deeper taper make thinner points
+                    float n = Math.Max(3, c.count);
+                    return Math.Max(0.02f, 0.5f * (float)Math.Sin(Math.PI / n) * (1f - 0.85f * c.taper));
+                }
+                case ShapeType.Torus: case ShapeType.Arc: return 2f * Math.Min(c.thickness, 0.25f);
+                case ShapeType.Tube: case ShapeType.Leaf: case ShapeType.Crescent: return Math.Max(0.02f, c.thickness);
+                case ShapeType.Link: return 2f * Math.Min(c.thickness, 0.15f);
+                case ShapeType.Bolt: return Math.Max(0.03f, c.thickness * (1f - 0.7f * c.taper));
+                case ShapeType.Sketch: return 1f; // measured in world units, see WorldFeature
+                case ShapeType.Bean: return 2f * Math.Min(c.thickness, 0.3f);
+                case ShapeType.Spline:
+                {
+                    float r = float.MaxValue;
+                    for (int i = 0; i < c.segRA.Length; i++) r = Math.Min(r, Math.Min(c.segRA[i], c.segRB[i]));
+                    // the tip of a tapered spline is a point anyway; judge it by a radius a little way in
+                    return Math.Max(2f * r, 0.03f);
+                }
+                default: return 1f;
+            }
         }
 
         static void BuildSpline(ShapeNode s, Compiled c)
@@ -239,9 +417,39 @@ namespace CritterCrafter
             return p;
         }
 
+        /// <summary>Point in a deformed shape's unit space: undo the bend (in world units), then the top taper.</summary>
+        static Vector3 DeformedLocal(Compiled c, Vector3 p)
+        {
+            var r = CritterMath.Rotate(CritterMath.Conjugate(c.xf.rotation), p - c.xf.position);
+            if (c.bendK != 0f)
+            {
+                // turn the bend plane onto local XY, bending towards +X
+                float x = r.x * c.bendCos + r.z * c.bendSin, z = -r.x * c.bendSin + r.z * c.bendCos, y = r.y;
+                float k = c.bendK, sgn = 1f;
+                if (k < 0f) { k = -k; x = -x; sgn = -1f; }
+                float R = 1f / k;
+                float vx = R - x;
+                float phi = (float)Math.Atan2(y, vx);
+                float rho = (float)Math.Sqrt(vx * vx + y * y);
+                y = phi * R;
+                x = (R - rho) * sgn;
+                r = new Vector3(x * c.bendCos - z * c.bendSin, y, x * c.bendSin + z * c.bendCos);
+            }
+            var sc = c.xf.scale;
+            var q = new Vector3(r.x / sc.x, r.y / sc.y, r.z / sc.z);
+            if (c.taperX != 0f || c.taperZ != 0f)
+            {
+                // carried on a little past both ends, so there is no kink in the field right at a flat cap
+                float t = Clamp(q.y + 0.5f, -0.35f, 1.35f);
+                q.x /= Math.Max(0.03f, 1f - c.taperX * t);
+                q.z /= Math.Max(0.03f, 1f - c.taperZ * t);
+            }
+            return q;
+        }
+
         float ShapeDistanceRaw(Compiled c, Vector3 p)
         {
-            var q = c.xf.InverseTransformPoint(p);
+            var q = c.deformed ? DeformedLocal(c, p) : c.xf.InverseTransformPoint(p);
             float d;
             switch (c.type)
             {
@@ -296,9 +504,21 @@ namespace CritterCrafter
                         break;
                     }
                 case ShapeType.ImportedMesh: d = c.volume.Sample(q); break;
+                case ShapeType.Bolt:
+                case ShapeType.Sketch:
+                {
+                    var sc = c.xf.scale;
+                    var w = new Vector3(q.x * sc.x, q.y * sc.y, q.z * sc.z);
+                    bool bolt = c.type == ShapeType.Bolt;
+                    float depth = 0.5f * (bolt ? sc.z : sc.y);
+                    float r = Math.Min(c.roundness * 2f * c.minScale, depth * 0.9f);
+                    d = bolt ? Sdf.Extrude(Sdf.Polygon2D(w.x, w.y, c.poly), w.z, depth, r)
+                             : Sdf.Extrude(Sdf.Polygon2D(w.x, w.z, c.poly), w.y, depth, r);
+                    return c.deformed ? d * c.lip : d; // already in world units
+                }
                 default: d = Sdf.Sphere(q, 0.5f); break;
             }
-            return d * c.minScale;
+            return c.deformed ? d * c.minScale * c.lip : d * c.minScale;
         }
 
         float ShapeDistance(int index, Vector3 p, float far)

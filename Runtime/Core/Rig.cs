@@ -12,6 +12,7 @@ namespace CritterCrafter
         public Quaternion restRotation = Quaternion.identity; // creature space
         public int sourceBoneId = -1;        // BoneNode id, or -1
         public int eyeId = -1;               // eye bones/lids
+        public bool mouthBone;               // drives only its mouth's vertices, never the body around it
         public bool isLid;
         public Vector3 blinkAxis = Vector3.right; // in the bone's local space
         public float blinkAngle;              // lid: degrees to rotate to close
@@ -39,7 +40,7 @@ namespace CritterCrafter
                     if (added.Contains(b.id)) continue;
                     bool parentOk = b.parentId < 0 || added.Contains(b.parentId) || model.FindBone(b.parentId) == null;
                     if (!parentOk) continue;
-                    var rb = new RigBone { name = Unique(rig, b.name), restPosition = b.position, sourceBoneId = b.id };
+                    var rb = new RigBone { name = Unique(rig, b.name), restPosition = b.position, sourceBoneId = b.id, mouthBone = CritterOps.IsMouthBone(model, b.id) };
                     if (b.parentId >= 0 && rig.boneIdToIndex.TryGetValue(b.parentId, out int pi)) rb.parent = pi;
                     else if (rig.bones.Count > 0) rb.parent = 0;
                     rig.boneIdToIndex[b.id] = rig.bones.Count;
@@ -62,7 +63,7 @@ namespace CritterCrafter
                     {
                         name = Unique(rig, e.name + "_Lid"), parent = rig.bones.Count - 1, restPosition = e.position,
                         restRotation = eyeRot, eyeId = e.id, isLid = true,
-                        blinkAxis = Vector3.right, blinkAngle = -EyeMesher.LidOpenRotation(e),
+                        blinkAxis = EyeMesher.BlinkAxis(e), blinkAngle = -EyeMesher.LidOpenRotation(e),
                     };
                     rig.lidToIndex[e.id] = rig.bones.Count;
                     rig.bones.Add(lid);
@@ -84,7 +85,7 @@ namespace CritterCrafter
             int best = 0; float bestD = float.MaxValue;
             for (int i = 0; i < bones.Count; i++)
             {
-                if (bones[i].sourceBoneId < 0) continue;
+                if (bones[i].sourceBoneId < 0 || bones[i].mouthBone) continue;
                 float d = DistanceToBone(i, p);
                 if (d < bestD) { bestD = d; best = i; }
             }
@@ -98,7 +99,7 @@ namespace CritterCrafter
             float best = CritterMath.Length(p - head);
             for (int c = 0; c < bones.Count; c++)
             {
-                if (bones[c].parent != index || bones[c].sourceBoneId < 0) continue;
+                if (bones[c].parent != index || bones[c].sourceBoneId < 0 || bones[c].mouthBone) continue;
                 best = Math.Min(best, SegmentDistance(p, head, bones[c].restPosition));
             }
             return best;
@@ -150,6 +151,11 @@ namespace CritterCrafter
                 Array.Clear(acc, 0, acc.Length);
                 int part = mesh.partIds[v];
                 byte role = v < mesh.eyeRole.Count ? mesh.eyeRole[v] : (byte)0;
+                if (part >= CritterModel.MouthPartOffset)
+                {
+                    result[v] = MouthWeights(model, rig, part - CritterModel.MouthPartOffset, mesh.vertices[v], role);
+                    return local;
+                }
                 if (part >= CritterModel.EyePartOffset)
                 {
                     int eyeId = part - CritterModel.EyePartOffset;
@@ -243,6 +249,30 @@ namespace CritterCrafter
             }
         }
 
+        /// <summary>Mouth vertices: the four mouth bones, by where the vertex sits around the lips.</summary>
+        static VertexWeights MouthWeights(CritterModel model, Rig rig, int mouthId, Vector3 p, byte role)
+        {
+            var m = model.FindMouth(mouthId);
+            if (m == null) return new VertexWeights { b0 = 0, w0 = 1f };
+            var local = new Xform(m.position, m.rotation, Vector3.one * m.size).InverseTransformPoint(p);
+            var w = MouthMesher.Weights(m, local, role);
+            int fallback = m.boneId >= 0 && rig.boneIdToIndex.TryGetValue(m.boneId, out int pb) ? pb : rig.NearestUserBone(model, m.position);
+            int Ix(int boneId) => boneId >= 0 && rig.boneIdToIndex.TryGetValue(boneId, out int i) ? i : fallback;
+            var acc = new Dictionary<int, float>();
+            void Put(int i, float x) { if (x <= 1e-4f) return; acc[i] = (acc.TryGetValue(i, out float o) ? o : 0f) + x; }
+            Put(Ix(m.upperBoneId), w.x); Put(Ix(m.lowerBoneId), w.y); Put(Ix(m.cornerLBoneId), w.z); Put(Ix(m.cornerRBoneId), w.w);
+            var vw = new VertexWeights { b0 = fallback, w0 = 1f };
+            var list = new List<KeyValuePair<int, float>>(acc);
+            list.Sort((a, b) => b.Value.CompareTo(a.Value));
+            float total = 0f; foreach (var kv in list) total += kv.Value;
+            if (list.Count == 0 || total <= 0f) return vw;
+            vw.b0 = list[0].Key; vw.w0 = list[0].Value / total;
+            if (list.Count > 1) { vw.b1 = list[1].Key; vw.w1 = list[1].Value / total; }
+            if (list.Count > 2) { vw.b2 = list[2].Key; vw.w2 = list[2].Value / total; }
+            if (list.Count > 3) { vw.b3 = list[3].Key; vw.w3 = list[3].Value / total; }
+            return vw;
+        }
+
         static void AddAutoWeights(Rig rig, Vector3 p, float scale, float[] acc)
         {
             // Inverse distance (power 4) to user bone segments.
@@ -251,7 +281,7 @@ namespace CritterCrafter
             Span<float> w = n <= 256 ? stackalloc float[n] : new float[n];
             for (int i = 0; i < n; i++)
             {
-                if (rig.bones[i].sourceBoneId < 0) { w[i] = 0; continue; }
+                if (rig.bones[i].sourceBoneId < 0 || rig.bones[i].mouthBone) { w[i] = 0; continue; }
                 float d = rig.DistanceToBone(i, p) + 1e-3f;
                 float d2 = d * d;
                 w[i] = 1f / (d2 * d2);

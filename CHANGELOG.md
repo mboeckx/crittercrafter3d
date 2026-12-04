@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+- New shapes: a configurable **lightning bolt** (zigzag count, angle, thickness, taper), **draw in the air** (a stroke drawn in the viewport becomes a tube, thinner at the ends if you like) and **draw a shape** (draw an outline on a pad and it is pulled up into a solid of the height you choose; you can also reshape an existing sketch).
+- Every shape can **bend** and **taper at the top**, separately in X and Z (a cone, a tapered capsule, a shape half as wide at the top but full width at the bottom).
+- Smoother surfaces: sharp shapes such as the star no longer look pixelated when stretched, and painted edges stay crisp.
+- Eyes: new **serious**, **angry**, **anime** and **anime star** styles.
+- **Mouths**: smile, toothy, monster, fangs, anime, cat and beak styles, with lips, teeth, tongue and their own colours. Each mouth has four bones, so it can be posed and animated in the Animate step: open, wide, smile and round sliders, plus speech and scream presets (A, E, I, O, U, M B P, F V, L Th, smile, frown, scream, roar). The mouth exports to glTF with the rest of the rig.
+- Painting: **mirror** across the middle, an **eraser** that can be limited to one colour, **gradients** (linear, radial or mirrored) with a chosen direction, brush shapes (round, square, flat, star, spray), and much smaller brush sizes.
+- Skeleton: **auto rig** tags each part (body, head, neck, arm, hand, leg, foot, tail, ear, wing, mouth, eye…), guesses the tags from names and placement, and builds a skeleton from them, with hinged knees and elbows, left/right pairs and a jaw. **Draw bones** turns a stroke into a chain of as many bones as you choose. The skeleton step is reorganised around these.
+- Animate: **drag keyframes** along the timeline, change a key's time with a slider, and **copy and paste** keys (Ctrl+C / Ctrl+V in the app).
+- Build: a combined **move, rotate and scale** handle (Y in the app). Changing a setting with several parts selected changes it on all of them.
+- App: **dark mode** (button in the top bar, remembered between sessions); the UI-size controls stay reachable at any size (also Ctrl + / Ctrl − / Ctrl 0); the selection box lines up at every UI size.
+
 ## 0.4.0
 - GitHub Actions workflow: tests on every pull request, then a Windows build of the app (macOS and Linux can be switched back on) published as a pre-release for the pull request, and as a versioned release from `main`. The app project targets Unity 6.6 (6000.6.11f1).
 - Standalone desktop app (Windows, macOS, Linux) in `StandaloneApp~/`: the same six steps on the same core, with its own interface in the tool's look, an orbit camera, move/rotate/scale handles, a colour picker, undo and redo, and saved parts. Build it once with Unity from the *Critter Crafter App* menu; the result runs without Unity.

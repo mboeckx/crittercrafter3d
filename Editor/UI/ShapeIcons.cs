@@ -48,6 +48,16 @@ namespace CritterCrafter.EditorTools
             return t;
         }
 
+        public static Texture2D ForMouth(MouthStyle style)
+        {
+            CheckSkin();
+            string key = "mouth:" + style;
+            if (Cache.TryGetValue(key, out var t) && t != null) return t;
+            t = ToTexture(IconRaster.Mouth(style, Ink(), Size));
+            Cache[key] = t;
+            return t;
+        }
+
         static Color Ink() => EditorGUIUtility.isProSkin ? new Color32(24, 21, 19, 255) : new Color32(58, 42, 32, 255);
 
         static Texture2D Render(SdfScene scene, bool advanced) => ToTexture(IconRaster.Shape(scene, advanced, Ink(), Size));
