@@ -502,6 +502,55 @@ static class Program
             Check(pose.Count == 2 && pose[6].rotation == new Vector3(5, -30, -40), "the mirror partner swings as a mirror image");
         }
 
+        Console.WriteLine("Posed bone dots, part locks, box selection");
+        {
+            var m = new CritterModel();
+            m.EnsureRootBone();
+            var root = m.bones[0];
+            var a = new BoneNode { id = m.NewId(), name = "A", parentId = root.id, position = new Vector3(0, 1, 0) }; m.bones.Add(a);
+            var b = new BoneNode { id = m.NewId(), name = "B", parentId = a.id, position = new Vector3(0, 2, 0) }; m.bones.Add(b);
+            var posed = CritterOps.PosedBonePositions(m, new Dictionary<int, BonePose> { [a.id] = new BonePose { boneId = a.id, rotation = new Vector3(0, 0, 90) } });
+            Check((posed[a.id] - a.position).magnitude < 1e-4f && (posed[b.id] - new Vector3(-1, 1, 0)).magnitude < 1e-4f, $"bone dots follow a turned parent ({posed[b.id]})");
+
+            var bm = SampleCritters.Blobby();
+            AutoRig.GuessRoles(bm); AutoRig.Build(bm);
+            var body = bm.shapes.OrderByDescending(x => AutoRig.PartBounds(x).size.sqrMagnitude).First(x => x.role == PartRole.Body);
+            var tailRoot = bm.bones.FirstOrDefault(x => x.name.StartsWith("Tail")) ?? bm.bones.First(x => x.name.Contains("Hip") && x.name.EndsWith(".L"));
+            var leg = bm.shapes.First(x => x.role == PartRole.Leg && x.mirrorPartnerId >= 0);
+            var hip = bm.bones.Where(x => x.parentId >= 0 && x.name.Contains("Hip")).OrderBy(x => (x.position - AutoRig.PartBounds(leg).center).sqrMagnitude).First();
+            leg.boneId = bm.bones.First(x => x.parentId == hip.id).id; // stuck rigidly to the knee
+            CritterOps.SetLocked(bm, body, tailRoot, true, false);
+            CritterOps.SetLocked(bm, leg, hip, true, true);
+            var partnerLeg = bm.FindShape(leg.mirrorPartnerId);
+            Check(leg.boneId == -1 && partnerLeg.lockedBones.Contains(hip.mirrorPartnerId), "locking unsticks a part from a locked bone, and locks the mirror part from the mirror bone");
+            Check(CritterOps.IsLockedFrom(bm, leg, bm.bones.First(x => x.parentId == hip.id).id) && !CritterOps.IsLockedFrom(bm, leg, hip.parentId), "a lock covers the bones below the locked one, not the ones above");
+            var built = BuildAll(bm, 48, 128);
+            bool Uses(VertexWeights w, Func<int, bool> f) => (w.w0 > 0 && f(w.b0)) || (w.w1 > 0 && f(w.b1)) || (w.w2 > 0 && f(w.b2)) || (w.w3 > 0 && f(w.b3));
+            bool Below(int rigIndex, int boneId) { var src = built.rig.bones[rigIndex].sourceBoneId; return src >= 0 && (src == boneId || CritterOps.Descendants(bm, boneId).Contains(src)); }
+            int bodyBad = 0, bodyN = 0, legBad = 0, legN = 0, otherLegUses = 0;
+            for (int v = 0; v < built.mesh.VertexCount; v++)
+            {
+                int part = built.mesh.partIds[v]; var w = built.weights[v];
+                if (part == body.id) { bodyN++; if (Uses(w, i => Below(i, tailRoot.id))) bodyBad++; }
+                if (part == leg.id) { legN++; if (Uses(w, i => Below(i, hip.id))) legBad++; }
+                if (part == partnerLeg.id && Uses(w, i => Below(i, hip.id))) otherLegUses++;
+            }
+            Check(bodyN > 0 && legN > 0 && bodyBad == 0 && legBad == 0, $"locked parts get no weight from the locked bones ({bodyBad}/{bodyN}, {legBad}/{legN})");
+            Check(built.weights.All(w => Math.Abs(w.w0 + w.w1 + w.w2 + w.w3 - 1f) < 1e-3f), "weights stay normalised with locks");
+            var clone = body.Clone(); clone.lockedBones.Add(999);
+            CritterOps.DeleteBone(bm, tailRoot);
+            Check(!body.lockedBones.Contains(tailRoot.id) && !body.lockedBones.Contains(999), "deleting a bone drops it from part locks; clones keep their own list");
+
+            var sm = new CritterModel();
+            var s1 = ShapeLibrary.NewShape(sm, ShapeType.Sphere, "near"); s1.position = new Vector3(0, 0, 0); sm.shapes.Add(s1);
+            var s2 = ShapeLibrary.NewShape(sm, ShapeType.Sphere, "far"); s2.position = new Vector3(2, 0, 0); sm.shapes.Add(s2);
+            var s3 = ShapeLibrary.NewShape(sm, ShapeType.Sphere, "hidden"); s3.position = new Vector3(0.1f, 0, 0); s3.visible = false; sm.shapes.Add(s3);
+            var s4 = ShapeLibrary.NewShape(sm, ShapeType.Sphere, "behind"); s4.position = new Vector3(0, 0.1f, -5); sm.shapes.Add(s4);
+            Vector3 Cam(Vector3 p) => new Vector3(p.x * 100f + 400f, 300f - p.y * 100f, p.z + 3f); // depth: in front while z > -3
+            var picked = CritterOps.ShapesInRect(sm, Cam, Rect.MinMaxRect(350, 250, 450, 350));
+            Check(picked.Count == 1 && picked[0] == s1.id, "box selection picks visible parts whose middle is inside, in front of the camera");
+        }
+
         Console.WriteLine("Mouths: styles, bones, poses");
         {
             foreach (MouthStyle st in Enum.GetValues(typeof(MouthStyle)))

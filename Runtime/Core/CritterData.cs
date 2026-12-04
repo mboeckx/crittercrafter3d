@@ -85,6 +85,8 @@ namespace CritterCrafter
         public int boneId = -1;
         [Tooltip("Shape kept mirrored on the X axis with this one (-1 = none)")]
         public int mirrorPartnerId = -1;
+        [Tooltip("Bones that may not move this part: turning one of them (or a bone further down its chain) leaves the part where it is")]
+        public List<int> lockedBones = new List<int>();
         [Tooltip("What this part is (body, head, leg, ...). The auto rig builds bones from these tags.")]
         public PartRole role = PartRole.None;
 
@@ -102,6 +104,7 @@ namespace CritterCrafter
         {
             var c = (ShapeNode)MemberwiseClone();
             c.cutTargets = new List<int>(cutTargets);
+            c.lockedBones = lockedBones != null ? new List<int>(lockedBones) : new List<int>();
             c.splinePoints = new List<SplinePoint>();
             foreach (var sp in splinePoints) c.splinePoints.Add(new SplinePoint(sp.position, sp.radius));
             c.outline = outline != null ? new List<Vector2>(outline) : new List<Vector2>();

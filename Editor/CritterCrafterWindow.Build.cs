@@ -298,6 +298,8 @@ namespace CritterCrafter.EditorTools
         void DrawPartsList()
         {
             Header("Parts, in build order");
+            _boxSelect = GUILayout.Toggle(_boxSelect, new GUIContent(_boxSelect ? "box select: drag anywhere in the Scene view (click to stop)" : "box select",
+                "Drag a rectangle in the Scene view to select every part whose middle falls inside it. Dragging on empty space always does this. Shift or Ctrl/Cmd adds to the selection."), CritterStyles.Button);
             foreach (var s in M.shapes.ToList())
             {
                 bool cutter = s.blend == BlendMode.Subtract || s.blend == BlendMode.Intersect;
@@ -689,11 +691,20 @@ namespace CritterCrafter.EditorTools
             var mouth = SelectedMouth;
             if (mouth != null) MouthHandles(mouth);
 
-            // Click to select a part
+            // Click to select a part, or drag a box to select several
             if (e.type == EventType.Layout) HandleUtility.AddDefaultControl(id);
+            if (_boxing) { BoxSelectSceneGUI(sv, id); return; }
             if (e.type == EventType.MouseDown && e.button == 0 && !e.alt && HandleUtility.nearestControl == id)
             {
-                if (RaycastCreature(e.mousePosition, out var hit))
+                bool onCreature = RaycastCreature(e.mousePosition, out var hit);
+                if (_boxSelect || !onCreature)
+                {
+                    _boxing = true; _boxStart = e.mousePosition; _boxAdd = e.control || e.command || e.shift;
+                    GUIUtility.hotControl = id;
+                    e.Use();
+                    return;
+                }
+                if (onCreature)
                 {
                     if (hit.partId >= CritterModel.MouthPartOffset) SelectMouth(hit.partId - CritterModel.MouthPartOffset);
                     else if (hit.partId >= CritterModel.EyePartOffset) SelectEye(hit.partId - CritterModel.EyePartOffset);
@@ -701,6 +712,68 @@ namespace CritterCrafter.EditorTools
                 }
                 else if (!(e.control || e.command || e.shift)) { selShapes.Clear(); selEye = -1; selSplinePoint = -1; selMouth = -1; Repaint(); }
                 e.Use();
+            }
+        }
+
+        [SerializeField] bool _boxSelect;
+        [NonSerialized] bool _boxing, _boxAdd;
+        [NonSerialized] Vector2 _boxStart;
+
+        Rect BoxRect(Vector2 to) => Rect.MinMaxRect(Mathf.Min(_boxStart.x, to.x), Mathf.Min(_boxStart.y, to.y), Mathf.Max(_boxStart.x, to.x), Mathf.Max(_boxStart.y, to.y));
+
+        static Vector3 ToScreen(SceneView sv, Vector3 world)
+        {
+            var g = HandleUtility.WorldToGUIPoint(world);
+            return new Vector3(g.x, g.y, sv.camera.WorldToScreenPoint(world).z);
+        }
+
+        /// <summary>The rectangle being dragged in the Scene view; selects the parts inside on release.</summary>
+        void BoxSelectSceneGUI(SceneView sv, int id)
+        {
+            var e = Event.current;
+            var r = BoxRect(e.mousePosition);
+            switch (e.type)
+            {
+                case EventType.Repaint:
+                    foreach (var sid in CritterOps.ShapesInRect(M, p => ToScreen(sv, p), r))
+                    {
+                        var bb = AutoRig.PartBounds(M.FindShape(sid));
+                        Handles.color = CritterStyles.Clay;
+                        Handles.DrawWireCube(bb.center, bb.size);
+                    }
+                    Handles.BeginGUI();
+                    var c = CritterStyles.Clay;
+                    EditorGUI.DrawRect(r, new Color(c.r, c.g, c.b, 0.12f));
+                    EditorGUI.DrawRect(new Rect(r.x, r.y, r.width, 1), c); EditorGUI.DrawRect(new Rect(r.x, r.yMax - 1, r.width, 1), c);
+                    EditorGUI.DrawRect(new Rect(r.x, r.y, 1, r.height), c); EditorGUI.DrawRect(new Rect(r.xMax - 1, r.y, 1, r.height), c);
+                    Handles.EndGUI();
+                    break;
+                case EventType.MouseDrag:
+                    e.Use(); sv.Repaint();
+                    break;
+                case EventType.MouseUp when e.button == 0:
+                    _boxing = false;
+                    if (GUIUtility.hotControl == id) GUIUtility.hotControl = 0;
+                    e.Use();
+                    if (r.width < 4f && r.height < 4f)
+                    {
+                        // a click, not a drag
+                        if (RaycastCreature(e.mousePosition, out var hit))
+                        {
+                            if (hit.partId >= CritterModel.MouthPartOffset) SelectMouth(hit.partId - CritterModel.MouthPartOffset);
+                            else if (hit.partId >= CritterModel.EyePartOffset) SelectEye(hit.partId - CritterModel.EyePartOffset);
+                            else SelectShape(hit.partId, _boxAdd);
+                        }
+                        else if (!_boxAdd) { selShapes.Clear(); selEye = -1; selSplinePoint = -1; selMouth = -1; }
+                    }
+                    else
+                    {
+                        if (!_boxAdd) selShapes.Clear();
+                        foreach (var sid in CritterOps.ShapesInRect(M, p => ToScreen(sv, p), r)) if (!selShapes.Contains(sid)) selShapes.Add(sid);
+                        selEye = -1; selSplinePoint = -1; selMouth = -1;
+                    }
+                    Repaint(); sv.Repaint();
+                    break;
             }
         }
 

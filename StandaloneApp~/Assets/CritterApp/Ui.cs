@@ -332,6 +332,13 @@ namespace CritterCrafter.App
             return result;
         }
 
+        /// <summary>An on/off key at a fixed rect (no layout), for overlays in the 3D view.</summary>
+        public static bool ToggleAt(Rect r, bool on, string label)
+        {
+            Ensure();
+            return GUI.Toggle(r, on, label, on ? _primary : _button);
+        }
+
         /// <summary>Choice with a label on the left, for enum-like settings.</summary>
         public static int LabeledChoice(string label, int current, params string[] options)
         {

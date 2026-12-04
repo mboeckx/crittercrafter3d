@@ -139,6 +139,21 @@ namespace CritterCrafter
             var result = new VertexWeights[vc];
             int shapeCount = scene.ShapeCount;
             var shapeBone = new int[shapeCount];
+            // per locked part: which rig bones may not move it (the locked bones and everything below them)
+            var blockedByPart = new Dictionary<int, bool[]>();
+            foreach (var s in model.shapes)
+            {
+                if (s.lockedBones == null || s.lockedBones.Count == 0) continue;
+                var blocked = new bool[rig.bones.Count];
+                bool any = false;
+                for (int i = 0; i < rig.bones.Count; i++)
+                {
+                    int src = rig.bones[i].sourceBoneId;
+                    blocked[i] = src >= 0 ? CritterOps.IsLockedFrom(model, s, src) : rig.bones[i].parent >= 0 && blocked[rig.bones[i].parent];
+                    any |= blocked[i];
+                }
+                if (any) blockedByPart[s.id] = blocked;
+            }
             for (int i = 0; i < shapeCount; i++)
             {
                 var s = model.FindShape(scene.ShapeIdAt(i));
@@ -186,7 +201,28 @@ namespace CritterCrafter
                 return local;
             }, _ => { });
             SmoothWeights(mesh, result, rig.bones.Count, 3);
+            if (blockedByPart.Count > 0)
+                for (int v = 0; v < vc; v++)
+                    if (blockedByPart.TryGetValue(mesh.partIds[v], out var blocked)) result[v] = Unblock(result[v], blocked, rig);
             return result;
+        }
+
+        /// <summary>
+        /// Takes the bones a locked part may not follow out of a vertex's weights. What they held goes to the
+        /// nearest bone above them that the part may follow, so the part stays where that bone takes it.
+        /// </summary>
+        static VertexWeights Unblock(VertexWeights w, bool[] blocked, Rig rig)
+        {
+            var acc = new float[rig.bones.Count];
+            void Put(int b, float x)
+            {
+                if (x <= 0f) return;
+                int guard = 0;
+                while (b >= 0 && blocked[b] && guard++ < 1000) b = rig.bones[b].parent;
+                acc[b < 0 ? 0 : b] += x;
+            }
+            Put(w.b0, w.w0); Put(w.b1, w.w1); Put(w.b2, w.w2); Put(w.b3, w.w3);
+            return TopFour(acc);
         }
 
         /// <summary>Laplacian smoothing of body weights over the welded mesh surface, removes creases between parts.</summary>

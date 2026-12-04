@@ -664,6 +664,7 @@ namespace CritterCrafter.App
                 }
             }
             if (_gizmo.Dragging || e.type == EventType.Used) return;
+            if (BoxSelectInView(e)) return;
 
             // click to select
             if (LeftDownInView(e))
@@ -684,6 +685,61 @@ namespace CritterCrafter.App
         {
             if (_placing != null || _airDraw) return;
             _gizmoMode = (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 290, 26), (int)_gizmoMode, "move", "rotate", "scale", "all");
+            _boxSelect = Ui.ToggleAt(new Rect(_vp.Area.x + 308, _vp.Area.y + 10, 96, 26), _boxSelect, "box select");
+        }
+
+        // ------------------------------------------------------------------ box selection
+
+        bool _boxSelect, _boxing, _boxAdd;
+        Vector2 _boxStart;
+
+        Rect BoxRect(Vector2 to) => Rect.MinMaxRect(Mathf.Min(_boxStart.x, to.x), Mathf.Min(_boxStart.y, to.y), Mathf.Max(_boxStart.x, to.x), Mathf.Max(_boxStart.y, to.y));
+
+        /// <summary>
+        /// Drag a rectangle to select every part whose middle falls inside it: from empty space at any time,
+        /// or from anywhere with the box select tool (B). Shift or Ctrl adds to the selection.
+        /// Returns true while it is handling the mouse.
+        /// </summary>
+        bool BoxSelectInView(Event e)
+        {
+            if (!_boxing)
+            {
+                if (!LeftDownInView(e) || (!_boxSelect && RaycastCreature(e.mousePosition, out _))) return false;
+                _boxing = true; _boxStart = e.mousePosition; _boxAdd = e.shift || e.control || e.command;
+                e.Use();
+                return true;
+            }
+            var r = BoxRect(e.mousePosition);
+            if (e.type == EventType.Repaint)
+            {
+                Ui.Rect(r, new Color(Ui.Clay.r, Ui.Clay.g, Ui.Clay.b, 0.12f));
+                Ui.Outline(r, Ui.Clay);
+                foreach (var id in CritterOps.ShapesInRect(M, p => _vp.ToGui(p), r))
+                    if (!selShapes.Contains(id)) DrawShapeBox(M.FindShape(id), Ui.ClayDeep);
+            }
+            else if (e.type == EventType.MouseDrag) e.Use();
+            else if (e.type == EventType.MouseUp && e.button == 0)
+            {
+                _boxing = false;
+                e.Use();
+                if (r.width < 4f && r.height < 4f)
+                {
+                    // a click, not a drag: pick what is under the mouse, or clear the selection
+                    if (RaycastCreature(e.mousePosition, out var hit))
+                    {
+                        if (hit.partId >= CritterModel.MouthPartOffset) SelectMouth(hit.partId - CritterModel.MouthPartOffset);
+                        else if (hit.partId >= CritterModel.EyePartOffset) SelectEye(hit.partId - CritterModel.EyePartOffset);
+                        else SelectShape(hit.partId, _boxAdd);
+                    }
+                    else if (!_boxAdd) { selShapes.Clear(); selEye = -1; selSpline = -1; selMouth = -1; }
+                    return true;
+                }
+                var ids = CritterOps.ShapesInRect(M, p => _vp.ToGui(p), r);
+                if (!_boxAdd) selShapes.Clear();
+                foreach (var id in ids) if (!selShapes.Contains(id)) selShapes.Add(id);
+                selEye = -1; selSpline = -1; selMouth = -1;
+            }
+            return true;
         }
 
         void DrawShapeBox(ShapeNode s, Color c)

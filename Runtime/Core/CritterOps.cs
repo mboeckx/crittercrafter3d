@@ -155,6 +155,7 @@ namespace CritterCrafter
                 c.cutTargets = c.cutTargets.Where(remap.ContainsKey).Select(t => remap[t]).ToList();
                 if (c.type == ShapeType.ImportedMesh && volRemap.TryGetValue(c.volumeId, out int nv)) c.volumeId = nv;
                 if (boneId >= 0) c.boneId = boneId;
+                c.lockedBones.RemoveAll(b => m.FindBone(b) == null);
                 m.shapes.Add(c);
                 added.Add(c.id);
             }
@@ -180,7 +181,7 @@ namespace CritterCrafter
             foreach (var s in shapes)
             {
                 var c = s.Clone();
-                c.position -= pivot; c.boneId = -1;
+                c.position -= pivot; c.boneId = -1; c.lockedBones.Clear();
                 if (!ids.Contains(c.mirrorPartnerId)) c.mirrorPartnerId = -1;
                 c.cutTargets = c.cutTargets.Where(ids.Contains).ToList();
                 outShapes.Add(c);
@@ -633,10 +634,89 @@ namespace CritterCrafter
         }
 
         /// <summary>Removes a bone; its children move up to its parent and its parts become automatic.</summary>
+        /// <summary>
+        /// Where every bone sits in creature space once the pose is applied (rotations and offsets; squash and
+        /// stretch is left out). Bones without a pose stay at rest relative to their parent.
+        /// </summary>
+        public static Dictionary<int, Vector3> PosedBonePositions(CritterModel m, IReadOnlyDictionary<int, BonePose> pose)
+        {
+            var pos = new Dictionary<int, Vector3>();
+            var rot = new Dictionary<int, Quaternion>();
+            foreach (var (b, _) in BoneTree(m)) // parents come before their children
+            {
+                var parent = m.FindBone(b.parentId);
+                pose.TryGetValue(b.id, out var p);
+                var local = CritterMath.Euler(p != null ? p.rotation : Vector3.zero);
+                var offset = p != null ? p.offset : Vector3.zero;
+                if (parent == null || !pos.ContainsKey(parent.id)) { pos[b.id] = b.position + offset; rot[b.id] = local; continue; }
+                var pr = rot[parent.id];
+                pos[b.id] = pos[parent.id] + CritterMath.Rotate(pr, b.position - parent.position + offset);
+                rot[b.id] = CritterMath.Mul(pr, local);
+            }
+            foreach (var b in m.bones) if (!pos.ContainsKey(b.id)) pos[b.id] = b.position;
+            return pos;
+        }
+
+        /// <summary>
+        /// The visible parts whose middle falls inside a screen rectangle. toScreen gives the screen point
+        /// (x, y) and depth (z, positive in front of the camera) of a point in creature space.
+        /// </summary>
+        public static List<int> ShapesInRect(CritterModel m, Func<Vector3, Vector3> toScreen, Rect rect)
+        {
+            var ids = new List<int>();
+            foreach (var s in m.shapes)
+            {
+                if (!s.visible) continue;
+                var g = toScreen(AutoRig.PartBounds(s).center);
+                if (g.z > 0f && rect.Contains(new Vector2(g.x, g.y))) ids.Add(s.id);
+            }
+            return ids;
+        }
+
+        /// <summary>True if turning this bone may not move the part (the bone or one above it in the chain is locked for it).</summary>
+        public static bool IsLockedFrom(CritterModel m, ShapeNode s, int boneId)
+        {
+            if (s?.lockedBones == null || s.lockedBones.Count == 0) return false;
+            for (int guard = 0; boneId >= 0 && guard < 1000; guard++)
+            {
+                if (s.lockedBones.Contains(boneId)) return true;
+                var b = m.FindBone(boneId);
+                if (b == null) break;
+                boneId = b.parentId;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Locks or unlocks a part from a bone, and does the same for the mirror images when asked. A part stuck
+        /// rigidly to a locked bone (or one below it) is unstuck, since it could not follow that bone any more.
+        /// </summary>
+        public static void SetLocked(CritterModel m, ShapeNode s, BoneNode bone, bool locked, bool symmetry)
+        {
+            void Apply(ShapeNode shape, BoneNode b)
+            {
+                if (shape == null || b == null) return;
+                shape.lockedBones ??= new List<int>();
+                shape.lockedBones.Remove(b.id);
+                if (!locked) return;
+                shape.lockedBones.Add(b.id);
+                if (shape.boneId >= 0 && IsLockedFrom(m, shape, shape.boneId)) shape.boneId = -1;
+            }
+            Apply(s, bone);
+            if (!symmetry) return;
+            var ps = m.FindShape(s.mirrorPartnerId);
+            var pb = m.FindBone(bone.mirrorPartnerId) ?? bone;
+            if (ps != null && ps != s) Apply(ps, pb);
+        }
+
         public static void DeleteBone(CritterModel m, BoneNode b)
         {
             foreach (var c in m.bones) if (c.parentId == b.id) c.parentId = b.parentId;
-            foreach (var s in m.shapes) if (s.boneId == b.id) s.boneId = -1;
+            foreach (var s in m.shapes)
+            {
+                if (s.boneId == b.id) s.boneId = -1;
+                s.lockedBones?.Remove(b.id);
+            }
             foreach (var e in m.eyes) if (e.boneId == b.id) e.boneId = -1;
             var partner = m.FindBone(b.mirrorPartnerId); if (partner != null) partner.mirrorPartnerId = -1;
             foreach (var clip in m.clips) foreach (var k in clip.keys) k.poses.RemoveAll(p => p.boneId == b.id);

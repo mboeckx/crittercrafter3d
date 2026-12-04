@@ -307,6 +307,7 @@ namespace CritterCrafter.App
                 case KeyCode.E: _gizmoMode = Gizmo.Mode.Rotate; break;
                 case KeyCode.R: _gizmoMode = Gizmo.Mode.Scale; break;
                 case KeyCode.Y: _gizmoMode = Gizmo.Mode.All; break;
+                case KeyCode.B when _step == Step.Build: _boxSelect = !_boxSelect; break;
                 case KeyCode.F: FrameCreature(); break;
                 case KeyCode.Escape: _placing = null; break;
                 case KeyCode.LeftBracket: ScaleBrush(0.85f); break;
@@ -468,7 +469,7 @@ namespace CritterCrafter.App
         {
             switch (_step)
             {
-                case Step.Build: return _placing != null ? "click the creature to place  ·  esc cancels" : "w move  e rotate  r scale  ·  right-drag turn  ·  wheel zoom  ·  f frame";
+                case Step.Build: return _placing != null ? "click the creature to place  ·  esc cancels" : (_boxing ? "release to select the parts inside  ·  shift adds" : "w move  e rotate  r scale  ·  drag on empty space (or b) box-selects  ·  right-drag turn  ·  f frame");
                 case Step.Sculpt: return "drag on the creature  ·  [ ] brush size  ·  right-drag turn";
                 case Step.Skeleton: return _boneDraw ? "drag to draw a chain of bones  ·  click a dot to pick the parent" : "click a bone dot  ·  drag the arrows to move it";
                 case Step.Animate: return "click a bone dot, drag the rings to pose  ·  space plays";

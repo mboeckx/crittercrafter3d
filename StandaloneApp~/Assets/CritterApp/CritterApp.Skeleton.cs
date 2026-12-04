@@ -12,11 +12,12 @@ namespace CritterCrafter.App
         float _chainLength = 0.6f;
         Vector3 _chainDirection = Vector3.back;
         bool _moveWithChildren = true;
-        bool _showTags = true, _showMoreBones, _showLimits, _showBinding, _swing = true;
+        bool _showTags = true, _showMoreBones, _showLimits, _showBinding, _showLocks, _swing = true;
+        Dictionary<int, BonePose> _swingPose;
         readonly SwingClock _swingClock = new SwingClock();
 
         /// <summary>The bone swinging through its range in the skeleton step, or null.</summary>
-        BoneNode SwingingBone => _step == Step.Skeleton && _showLimits && _swing && !_boneDraw && !_gizmo.Dragging
+        BoneNode SwingingBone => _step == Step.Skeleton && (_showLimits || _showLocks) && _swing && !_boneDraw && !_gizmo.Dragging
             && SelectedBone is BoneNode b && b.parentId >= 0 && JointSwing.FreeAxes(b).Count > 0 ? b : null;
 
         /// <summary>Poses the preview with the swinging bone. Returns false when nothing swings.</summary>
@@ -24,7 +25,8 @@ namespace CritterCrafter.App
         {
             var b = SwingingBone;
             if (b == null) return false;
-            _preview.ApplyPose(JointSwing.Pose(M, b, _swingClock.Euler(b, Time.realtimeSinceStartup)), null);
+            _swingPose = JointSwing.Pose(M, b, _swingClock.Euler(b, Time.realtimeSinceStartup));
+            _preview.ApplyPose(_swingPose, null);
             _posed = true;
             return true;
         }
@@ -232,7 +234,30 @@ namespace CritterCrafter.App
                     if (n != on) { Record("bind eye"); e.boneId = n ? bone.id : -1; Changed(); }
                 }
             }
+            if (bone.parentId < 0) return;
+            int locked = M.shapes.Count(s => s.lockedBones != null && s.lockedBones.Contains(bone.id));
+            if (Fold(ref _showLocks, $"parts this bone can't move ({locked})"))
+            {
+                Ui.Note("Ticked parts stay put when this bone, or a bone further down its chain, turns. They still follow the bones above it. Locked parts are outlined in the view.");
+                foreach (var s in M.shapes.Where(x => x.IsAdditive).ToList())
+                {
+                    bool direct = s.lockedBones != null && s.lockedBones.Contains(bone.id);
+                    var above = !direct && CritterOps.IsLockedFrom(M, s, bone.id) ? M.bones.FirstOrDefault(b => b.id != bone.id && s.lockedBones.Contains(b.id) && CritterOps.Descendants(M, b.id).Contains(bone.id)) : null;
+                    GUI.enabled = above == null;
+                    bool n = Ui.Toggle(s.name + (above != null ? $"  (locked by {above.name})" : ""), direct || above != null);
+                    GUI.enabled = true;
+                    if (above != null || n == direct) continue;
+                    Record(n ? "lock part" : "unlock part");
+                    CritterOps.SetLocked(M, s, bone, n, symmetry);
+                    Changed();
+                }
+            }
         }
+
+        /// <summary>Where a bone's dot goes: following the swing preview when it runs, else at rest.</summary>
+        Vector3 BoneAt(BoneNode b, Dictionary<int, Vector3> posed) => posed != null && posed.TryGetValue(b.id, out var p) ? p : b.position;
+
+        Dictionary<int, Vector3> PosedDots() => SwingingBone != null && _swingPose != null ? CritterOps.PosedBonePositions(M, _swingPose) : null;
 
         void MoveBone(BoneNode bone, Vector3 to)
         {
@@ -279,6 +304,9 @@ namespace CritterCrafter.App
                 BoneStroke(e);
                 return;
             }
+            var posed = PosedDots();
+            if (_showLocks && SelectedBone is BoneNode lb)
+                foreach (var s in M.shapes) if (CritterOps.IsLockedFrom(M, s, lb.id)) DrawShapeBox(s, Ui.Muted);
             var bone = SelectedBone;
             if (bone != null)
             {
@@ -291,7 +319,7 @@ namespace CritterCrafter.App
                 }
                 if (_gizmo.Dragging) { DrawBones(b => b.position); return; }
             }
-            int hit = DrawBones(b => b.position);
+            int hit = DrawBones(b => BoneAt(b, posed));
             if (hit >= 0) selBone = hit;
             else if (LeftDownInView(e)) { selBone = -1; e.Use(); }
         }

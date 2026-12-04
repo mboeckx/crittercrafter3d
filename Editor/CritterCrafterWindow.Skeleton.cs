@@ -12,11 +12,12 @@ namespace CritterCrafter.EditorTools
         [SerializeField] float _chainLength = 0.4f;
         [SerializeField] Vector3 _chainDirection = new Vector3(0, 0, -1);
         [SerializeField] bool _moveWithChildren;
-        [SerializeField] bool _showLimits = true, _swing = true;
+        [SerializeField] bool _showLimits = true, _swing = true, _showLocks;
         [System.NonSerialized] SwingClock _swingClock;
+        [System.NonSerialized] Dictionary<int, BonePose> _swingPose;
 
         /// <summary>The bone swinging through its range in the skeleton tab, or null.</summary>
-        BoneNode SwingingBone => tab == Tab.Skeleton && _showLimits && _swing && !_boneDraw && GUIUtility.hotControl == 0
+        BoneNode SwingingBone => tab == Tab.Skeleton && (_showLimits || _showLocks) && _swing && !_boneDraw && GUIUtility.hotControl == 0
             && SelectedBone is BoneNode b && b.parentId >= 0 && JointSwing.FreeAxes(b).Count > 0 ? b : null;
 
         static float Now => (float)EditorApplication.timeSinceStartup;
@@ -27,7 +28,8 @@ namespace CritterCrafter.EditorTools
             var b = SwingingBone;
             if (b == null || _preview == null) return false;
             _swingClock ??= new SwingClock();
-            _preview.ApplyPose(JointSwing.Pose(M, b, _swingClock.Euler(b, Now)), null);
+            _swingPose = JointSwing.Pose(M, b, _swingClock.Euler(b, Now));
+            _preview.ApplyPose(_swingPose, null);
             _previewPosed = true;
             SceneView.RepaintAll();
             return true;
@@ -161,6 +163,25 @@ namespace CritterCrafter.EditorTools
                 bool n = EditorGUILayout.ToggleLeft(e.name + "  (eye)", on);
                 if (n != on) { RecordUndo("Bind eye"); e.boneId = n ? bone.id : -1; Changed(); }
             }
+
+            if (bone.parentId < 0) return;
+            int lockedCount = M.shapes.Count(s => s.lockedBones != null && s.lockedBones.Contains(bone.id));
+            _showLocks = EditorGUILayout.Foldout(_showLocks, $"Parts this bone can't move ({lockedCount})", true);
+            if (!_showLocks) return;
+            CritterStyles.Note("Ticked parts stay put when this bone, or a bone further down its chain, turns. They still follow the bones above it. Locked parts are outlined in the Scene view.");
+            foreach (var s in M.shapes.Where(x => x.IsAdditive).ToList())
+            {
+                bool direct = s.lockedBones != null && s.lockedBones.Contains(bone.id);
+                var above = !direct && CritterOps.IsLockedFrom(M, s, bone.id)
+                    ? M.bones.FirstOrDefault(b => b.id != bone.id && s.lockedBones.Contains(b.id) && CritterOps.Descendants(M, b.id).Contains(bone.id)) : null;
+                bool n;
+                using (new EditorGUI.DisabledScope(above != null))
+                    n = EditorGUILayout.ToggleLeft(s.name + (above != null ? $"  (locked by {above.name})" : ""), direct || above != null);
+                if (above != null || n == direct) continue;
+                RecordUndo(n ? "Lock part" : "Unlock part");
+                CritterOps.SetLocked(M, s, bone, n, symmetry);
+                Changed();
+            }
         }
 
         static void LimitSlider(string label, ref float lo, ref float hi)
@@ -241,7 +262,15 @@ namespace CritterCrafter.EditorTools
         void SkeletonSceneGUI(SceneView sv)
         {
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
-            DrawBones(b => b.position, true);
+            // the dots follow the swing preview while it runs
+            var posed = SwingingBone != null && _swingPose != null ? CritterOps.PosedBonePositions(M, _swingPose) : null;
+            DrawBones(b => posed != null && posed.TryGetValue(b.id, out var pp) ? pp : b.position, true);
+            if (_showLocks && SelectedBone is BoneNode lb && Event.current.type == EventType.Repaint)
+            {
+                Handles.color = new Color(0.6f, 0.6f, 0.65f, 0.9f);
+                foreach (var s in M.shapes)
+                    if (CritterOps.IsLockedFrom(M, s, lb.id)) { var bb = AutoRig.PartBounds(s); Handles.DrawWireCube(bb.center, bb.size); }
+            }
             if (_boneDraw) { BoneStrokeSceneGUI(sv); return; }
             var bone = SelectedBone;
             if (bone != null)
