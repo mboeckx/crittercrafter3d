@@ -139,4 +139,4 @@ Reference assemblies are available on NuGet, for example the `Unity3D.SDK` packa
 2. builds of the desktop app for Windows, macOS and Linux with [GameCI](https://game-ci.com) and Unity 6.6 (the version in `StandaloneApp~/ProjectSettings/ProjectVersion.txt`);
 3. a GitHub release with the three zips: a pre-release `pr-<number>` for a pull request (replaced on each push), and `v<version>` from `package.json` for `main`.
 
-Steps 2 and 3 need three repository secrets, `UNITY_LICENSE` (the contents of your `.ulf` licence file), `UNITY_EMAIL` and `UNITY_PASSWORD`. Without them only step 1 runs. See GameCI's [activation guide](https://game-ci.com/docs/github/activation) for getting the licence file.
+Steps 2 and 3 need the repository secrets `UNITY_EMAIL` and `UNITY_PASSWORD` (a Personal licence needs nothing else; add `UNITY_SERIAL` for a Plus/Pro seat). Use a separate Unity account just for CI, without two-factor sign-in: a headless build can't answer a verification prompt. Without the secrets only step 1 runs. The three builds run one after another so they never need more than one seat.
