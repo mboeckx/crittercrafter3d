@@ -12,6 +12,26 @@ namespace CritterCrafter.EditorTools
         [SerializeField] float _chainLength = 0.4f;
         [SerializeField] Vector3 _chainDirection = new Vector3(0, 0, -1);
         [SerializeField] bool _moveWithChildren;
+        [SerializeField] bool _showLimits = true, _swing = true;
+        [System.NonSerialized] SwingClock _swingClock;
+
+        /// <summary>The bone swinging through its range in the skeleton tab, or null.</summary>
+        BoneNode SwingingBone => tab == Tab.Skeleton && _showLimits && _swing && !_boneDraw && GUIUtility.hotControl == 0
+            && SelectedBone is BoneNode b && b.parentId >= 0 && JointSwing.FreeAxes(b).Count > 0 ? b : null;
+
+        static float Now => (float)EditorApplication.timeSinceStartup;
+
+        /// <summary>Poses the preview with the swinging bone. Returns false when nothing swings.</summary>
+        bool SwingTick()
+        {
+            var b = SwingingBone;
+            if (b == null || _preview == null) return false;
+            _swingClock ??= new SwingClock();
+            _preview.ApplyPose(JointSwing.Pose(M, b, _swingClock.Euler(b, Now)), null);
+            _previewPosed = true;
+            SceneView.RepaintAll();
+            return true;
+        }
 
         void DrawSkeletonTab()
         {
@@ -78,8 +98,15 @@ namespace CritterCrafter.EditorTools
             var axis = bone.hingeAxis;
             Vector3 mn = bone.minAngles, mx = bone.maxAngles;
             if (joint == JointType.Hinge)
-            {
                 axis = (Axis)EditorGUILayout.EnumPopup("Hinge axis", bone.hingeAxis);
+            bool changedBefore = GUI.changed;
+            _showLimits = EditorGUILayout.Foldout(_showLimits, "How far it can turn", true);
+            if (_showLimits)
+                _swing = EditorGUILayout.ToggleLeft(new GUIContent("Swing the bone to show its range", "While this is open, the selected bone (and its mirror) keeps turning through every angle its limits allow. Changing a limit shows that limit for a moment."), _swing);
+            GUI.changed = changedBefore;
+            if (!_showLimits) { }
+            else if (joint == JointType.Hinge)
+            {
                 int a = (int)axis;
                 float lo = mn[a], hi = mx[a];
                 LimitSlider($"Angle range ({axis})", ref lo, ref hi);
@@ -96,6 +123,8 @@ namespace CritterCrafter.EditorTools
             if (EditorGUI.EndChangeCheck())
             {
                 RecordUndo("Edit bone");
+                var edited = JointSwing.Edited(bone.minAngles, bone.maxAngles, mn, mx);
+                (_swingClock ??= new SwingClock()).Edited(edited.axis, edited.angle, Now);
                 var delta = pos - bone.position;
                 bone.name = name; bone.parentId = parent; bone.position = pos; bone.joint = joint; bone.hingeAxis = axis; bone.minAngles = mn; bone.maxAngles = mx;
                 if (_moveWithChildren) foreach (var d in Descendants(bone.id)) { var db = M.FindBone(d); db.position += delta; SyncMirror(db); }

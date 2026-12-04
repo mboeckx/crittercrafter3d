@@ -12,7 +12,22 @@ namespace CritterCrafter.App
         float _chainLength = 0.6f;
         Vector3 _chainDirection = Vector3.back;
         bool _moveWithChildren = true;
-        bool _showTags = true, _showMoreBones, _showLimits, _showBinding;
+        bool _showTags = true, _showMoreBones, _showLimits, _showBinding, _swing = true;
+        readonly SwingClock _swingClock = new SwingClock();
+
+        /// <summary>The bone swinging through its range in the skeleton step, or null.</summary>
+        BoneNode SwingingBone => _step == Step.Skeleton && _showLimits && _swing && !_boneDraw && !_gizmo.Dragging
+            && SelectedBone is BoneNode b && b.parentId >= 0 && JointSwing.FreeAxes(b).Count > 0 ? b : null;
+
+        /// <summary>Poses the preview with the swinging bone. Returns false when nothing swings.</summary>
+        bool SwingTick()
+        {
+            var b = SwingingBone;
+            if (b == null) return false;
+            _preview.ApplyPose(JointSwing.Pose(M, b, _swingClock.Euler(b, Time.realtimeSinceStartup)), null);
+            _posed = true;
+            return true;
+        }
         int _tagPicking = -1;                  // shape whose tag picker is open
         bool _boneDraw;
         int _boneDrawCount = 4;
@@ -158,6 +173,9 @@ namespace CritterCrafter.App
                 axis = (Axis)Ui.LabeledChoice("hinge axis", (int)bone.hingeAxis, "x", "y", "z");
             if (Fold(ref _showLimits, "how far it can turn"))
             {
+                bool was = GUI.changed;
+                _swing = Ui.Toggle("swing the bone to show its range", _swing);
+                GUI.changed = was;
                 if (joint == JointType.Hinge)
                 {
                     int a = (int)axis;
@@ -177,6 +195,8 @@ namespace CritterCrafter.App
             if (GUI.changed)
             {
                 Record("edit bone");
+                var edited = JointSwing.Edited(bone.minAngles, bone.maxAngles, mn, mx);
+                _swingClock.Edited(edited.axis, edited.angle, Time.realtimeSinceStartup);
                 var delta = pos - bone.position;
                 bone.name = name; bone.parentId = parent; bone.joint = joint; bone.hingeAxis = axis; bone.minAngles = mn; bone.maxAngles = mx;
                 MoveBone(bone, bone.position + delta);

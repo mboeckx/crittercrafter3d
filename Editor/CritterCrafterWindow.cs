@@ -100,6 +100,7 @@ namespace CritterCrafter.EditorTools
                 Rebuild(false);
             }
             if (tab == Tab.Animate) AnimateTick();
+            else if (SwingTick()) { }
             else if (_previewPosed) { _preview?.ApplyPose(null, null); _previewPosed = false; }
         }
 

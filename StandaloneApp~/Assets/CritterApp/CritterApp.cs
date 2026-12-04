@@ -240,6 +240,7 @@ namespace CritterCrafter.App
                 Rebuild(false);
             }
             if (_step == Step.Animate) AnimateTick();
+            else if (SwingTick()) { }
             else if (_posed) { _preview.ApplyPose(null, null); _posed = false; }
             _vp.Area = new Rect(PanelW, TopBarH, Mathf.Max(10, Ui.Width - PanelW), Mathf.Max(10, Ui.Height - TopBarH - FooterH));
             _vp.Apply();

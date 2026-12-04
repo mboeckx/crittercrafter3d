@@ -468,6 +468,40 @@ static class Program
             Check(b.weights.Length == b.mesh.VertexCount && b.rig.bones.Count > r.bonesAdded, "the auto-rigged creature skins");
         }
 
+        Console.WriteLine("Joint swing preview");
+        {
+            var ball = new BoneNode { id = 1, joint = JointType.Ball, minAngles = new Vector3(-30, -10, 0), maxAngles = new Vector3(45, 70, 0) };
+            var hinge = new BoneNode { id = 2, joint = JointType.Hinge, hingeAxis = Axis.X, minAngles = new Vector3(20, -60, -60), maxAngles = new Vector3(120, 60, 60) };
+            foreach (var b in new[] { ball, hinge })
+            {
+                Vector3 lo = Vector3.one * 999, hi = -lo, prev = JointSwing.At(b, 0); bool inside = true, smooth = true, hingeOnly = true;
+                for (float t = 0; t < JointSwing.AxisPeriod * 4; t += 1f / 120f)
+                {
+                    var e = JointSwing.At(b, t);
+                    inside &= (b.ClampEuler(e) - e).magnitude < 1e-3f;
+                    smooth &= (e - prev).magnitude < 8f; prev = e;
+                    lo = Vector3.Min(lo, e); hi = Vector3.Max(hi, e);
+                    if (b.joint == JointType.Hinge) hingeOnly &= e.y == 0 && e.z == 0;
+                }
+                var axes = JointSwing.FreeAxes(b);
+                bool reaches = axes.All(a => Math.Abs(lo[a] - b.minAngles[a]) < 1f && Math.Abs(hi[a] - b.maxAngles[a]) < 1f);
+                Check(inside && smooth && reaches && hingeOnly, $"{b.joint.ToString().ToLowerInvariant()} swings smoothly through its whole range and no further (axes {string.Join(",", axes)})");
+            }
+            Check(JointSwing.At(hinge, 0).x == 20f, "a range that excludes 0 starts from the nearest allowed angle");
+            var clock = new SwingClock();
+            clock.Euler(ball, 0f);
+            clock.Edited(1, 70f, 1f);
+            var held = clock.Euler(ball, 1.2f);
+            var after = clock.Euler(ball, 1f + SwingClock.HoldSeconds + 0.01f);
+            Check(held.y == 70f && Math.Abs(after.y) < 2f && after.x == 0f, "an edited limit is shown for a moment, then the swing resumes on that axis");
+            var m = new CritterModel();
+            var l = new BoneNode { id = 5, minAngles = new Vector3(-10, -20, -30), maxAngles = new Vector3(10, 40, 50), mirrorPartnerId = 6 };
+            var r = new BoneNode { id = 6, minAngles = new Vector3(-10, -40, -50), maxAngles = new Vector3(10, 20, 30), mirrorPartnerId = 5 };
+            m.bones.Add(l); m.bones.Add(r);
+            var pose = JointSwing.Pose(m, l, new Vector3(5, 30, 40));
+            Check(pose.Count == 2 && pose[6].rotation == new Vector3(5, -30, -40), "the mirror partner swings as a mirror image");
+        }
+
         Console.WriteLine("Mouths: styles, bones, poses");
         {
             foreach (MouthStyle st in Enum.GetValues(typeof(MouthStyle)))
