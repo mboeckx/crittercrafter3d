@@ -20,7 +20,7 @@ namespace CritterCrafter.EditorTools
                 "[ and ] change the brush size.");
             symmetry = EditorGUILayout.ToggleLeft("Symmetry (mirror strokes across X)", symmetry);
             _sculptMode = (SculptMode)Choice((int)_sculptMode, "grab", "inflate", "deflate");
-            _brushRadius = EditorGUILayout.Slider("Brush size", _brushRadius, 0.01f, 1f);
+            _brushRadius = LogSlider("Brush size", _brushRadius, 0.002f, 1.5f);
             if (_sculptMode != SculptMode.Grab) _sculptStrength = EditorGUILayout.Slider("Strength", _sculptStrength, 0.05f, 1f);
             EditorGUILayout.LabelField("Strokes", M.sculpt.Count.ToString());
             using (new EditorGUILayout.HorizontalScope())
@@ -45,7 +45,7 @@ namespace CritterCrafter.EditorTools
 
             if (e.type == EventType.KeyDown && (e.keyCode == KeyCode.LeftBracket || e.keyCode == KeyCode.RightBracket))
             {
-                _brushRadius = Mathf.Clamp(_brushRadius * (e.keyCode == KeyCode.LeftBracket ? 0.85f : 1.18f), 0.01f, 1f);
+                _brushRadius = Mathf.Clamp(_brushRadius * (e.keyCode == KeyCode.LeftBracket ? 0.85f : 1.18f), 0.002f, 1.5f);
                 e.Use(); Repaint(); sv.Repaint();
             }
 

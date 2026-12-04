@@ -6,29 +6,59 @@ namespace CritterCrafter.App
 {
     public partial class CritterApp
     {
-        enum PaintTool { Brush, Fill }
+        enum PaintTool { Brush, Erase, Gradient, Fill }
         PaintTool _paintTool;
-        Color _paintColor = new Color(0.85f, 0.35f, 0.3f);
-        float _paintRadius = 0.05f, _paintHardness = 0.6f, _paintOpacity = 1f;
+        Color _paintColor = new Color(0.85f, 0.35f, 0.3f), _paintColor2 = new Color(0.98f, 0.85f, 0.45f);
+        float _paintRadius = 0.04f, _paintHardness = 0.6f, _paintOpacity = 1f;
+        BrushShape _brushShape;
+        bool _paintMirror, _eraseOnlyColor;
+        Color _eraseColor = new Color(0.85f, 0.35f, 0.3f);
+        float _eraseTolerance = 0.25f;
+        GradientForm _gradientForm;
         readonly HashSet<int> _paintParts = new HashSet<int>();
-        bool _painting;
-        Vector3 _lastDab;
+        bool _painting, _dragGradient;
+        Vector3 _lastDab, _gradStart, _gradEnd;
+        int _gradPart;
         static readonly int[] TexSizes = { 256, 512, 1024, 2048 };
+        static readonly string[] BrushShapeNames = { "round", "square", "flat", "star", "spray" };
 
         void DrawPaint()
         {
             Ui.Section("paint");
-            _paintTool = (PaintTool)Ui.Choice((int)_paintTool, "brush", "fill");
-            if (Ui.ColorRow("colour", _paintColor, out var sw))
+            _paintTool = (PaintTool)Ui.Choice((int)_paintTool, "brush", "eraser", "gradient", "fill");
+            if (_paintTool != PaintTool.Erase && Ui.ColorRow(_paintTool == PaintTool.Gradient ? "start colour" : "colour", _paintColor, out var sw))
                 _picker.Open(new Rect(sw.position + _panelOrigin - _scroll, sw.size), _paintColor, (c, final) => _paintColor = c);
-            if (_paintTool == PaintTool.Brush)
+            if (_paintTool == PaintTool.Gradient)
             {
-                _paintRadius = Ui.Slider("brush size", _paintRadius, 0.005f, 0.5f);
-                _paintHardness = Ui.Slider("hardness", _paintHardness, 0f, 1f);
-                _paintOpacity = Ui.Slider("opacity", _paintOpacity, 0.02f, 1f);
-                Ui.Note("Drag on the creature to paint. [ and ] change the size.");
+                if (Ui.ColorRow("end colour", _paintColor2, out var sw2))
+                    _picker.Open(new Rect(sw2.position + _panelOrigin - _scroll, sw2.size), _paintColor2, (c, final) => _paintColor2 = c);
+                _gradientForm = (GradientForm)Ui.LabeledChoice("form", (int)_gradientForm, "linear", "radial", "mirrored");
+                if (Ui.Btn("swap colours")) { var t = _paintColor; _paintColor = _paintColor2; _paintColor2 = t; }
+                Ui.Note("Drag across a part: where you press is the start colour, where you let go the end colour. " +
+                        "Radial goes outwards from where you press. Shift-drag covers the whole creature.");
             }
-            else Ui.Note("Click a part to fill it. Shift-click fills the whole creature.");
+            if (_paintTool == PaintTool.Brush || _paintTool == PaintTool.Erase)
+            {
+                _brushShape = (BrushShape)Ui.LabeledChoice("shape", (int)_brushShape, BrushShapeNames);
+                _paintRadius = Ui.LogSlider("brush size", _paintRadius, PaintMin, PaintMax);
+                _paintHardness = Ui.Slider(_brushShape == BrushShape.Spray ? "density" : "hardness", _paintHardness, 0f, 1f);
+                _paintOpacity = Ui.Slider(_paintTool == PaintTool.Erase ? "strength" : "opacity", _paintOpacity, 0.02f, 1f);
+                _paintMirror = Ui.Toggle("mirror (paint both sides)", _paintMirror);
+                if (_paintTool == PaintTool.Erase)
+                {
+                    _eraseOnlyColor = Ui.Toggle("only erase one colour", _eraseOnlyColor);
+                    if (_eraseOnlyColor)
+                    {
+                        if (Ui.ColorRow("  that colour", _eraseColor, out var sw3))
+                            _picker.Open(new Rect(sw3.position + _panelOrigin - _scroll, sw3.size), _eraseColor, (c, final) => _eraseColor = c);
+                        _eraseTolerance = Ui.Slider("  tolerance", _eraseTolerance, 0.02f, 1f);
+                        Ui.Note("Alt-click the creature to pick the colour to erase.");
+                    }
+                    Ui.Note("The eraser brings back the colour under your brush strokes (the part colour, fill or gradient).");
+                }
+                else Ui.Note("Drag on the creature to paint. [ and ] change the size; alt-click picks a colour.");
+            }
+            else if (_paintTool == PaintTool.Fill) Ui.Note("Click a part to fill it. Shift-click fills the whole creature.");
 
             Ui.Section(_paintParts.Count == 0 ? "paint on: all parts" : $"paint on: {_paintParts.Count} part(s)");
             Ui.Note("Tick parts to keep the brush on them, or ctrl-click parts in the view.");
@@ -156,19 +186,39 @@ namespace CritterCrafter.App
         {
             var e = Event.current;
             bool hasHit = RaycastCreature(e.mousePosition, out var hit);
+            bool brush = _paintTool == PaintTool.Brush || _paintTool == PaintTool.Erase;
             if (e.type == EventType.Repaint && hasHit)
             {
-                if (_paintTool == PaintTool.Brush)
+                if (brush)
                 {
-                    _vp.WorldCircle(hit.point, hit.normal, _paintRadius, 2f, _paintColor);
-                    _vp.WorldCircle(hit.point, hit.normal, _paintRadius * Mathf.Lerp(0.2f, 1f, _paintHardness), 1f, Ui.Ink);
+                    var ring = _paintTool == PaintTool.Erase ? Ui.Paper : _paintColor;
+                    DrawBrushOutline(hit.point, hit.normal, ring);
+                    if (_paintMirror)
+                    {
+                        var mp = CritterOps.MirrorX(hit.point);
+                        if (Vector3.Distance(mp, hit.point) > _paintRadius * 0.5f) DrawBrushOutline(mp, CritterOps.MirrorX(hit.normal), ring);
+                    }
                 }
                 GUI.Label(new Rect(e.mousePosition.x + 14, e.mousePosition.y + 8, 240, 20), PartName(hit.partId).ToLowerInvariant(), Ui.Label);
+            }
+            if (e.type == EventType.Repaint && _dragGradient)
+            {
+                _vp.WorldLine(_gradStart, _gradEnd, 3f, Ui.Ink);
+                Ui.Dot(_vp.ToGui2(_gradStart), 6f, _paintColor);
+                Ui.Dot(_vp.ToGui2(_gradEnd), 6f, _paintColor2);
+                if (_gradientForm == GradientForm.Radial)
+                    _vp.WorldCircle(_gradStart, -_vp.Cam.transform.forward, Vector3.Distance(_gradStart, _gradEnd), 1f, Ui.Ink);
             }
 
             if (LeftDownInView(e) && hasHit)
             {
-                if (e.control || e.command)
+                if (e.alt)
+                {
+                    var picked = ColorAt(hit);
+                    if (_paintTool == PaintTool.Erase) { _eraseColor = picked; _eraseOnlyColor = true; }
+                    else _paintColor = picked;
+                }
+                else if (e.control || e.command)
                 {
                     if (!_paintParts.Remove(hit.partId)) _paintParts.Add(hit.partId);
                 }
@@ -176,6 +226,13 @@ namespace CritterCrafter.App
                 {
                     if (e.shift) FillPart(-1);
                     else FillPart(hit.partId);
+                }
+                else if (_paintTool == PaintTool.Gradient)
+                {
+                    _dragGradient = true;
+                    _gradStart = _gradEnd = hit.point;
+                    _gradPart = hit.partId;
+                    _gradPlane = new Plane(-_vp.Cam.transform.forward, hit.point);
                 }
                 else
                 {
@@ -185,33 +242,138 @@ namespace CritterCrafter.App
                 }
                 e.Use();
             }
+            else if (_dragGradient && e.type == EventType.MouseDrag)
+            {
+                var ray = _vp.RayAt(e.mousePosition);
+                if (hasHit) _gradEnd = hit.point;
+                else if (_gradPlane.Raycast(ray, out float d)) _gradEnd = ray.GetPoint(d);
+                e.Use();
+            }
+            else if (_dragGradient && e.rawType == EventType.MouseUp)
+            {
+                _dragGradient = false;
+                if (Vector3.Distance(_gradStart, _gradEnd) > 1e-4f) AddGradient(e.shift);
+                e.Use();
+            }
             else if (_painting && e.type == EventType.MouseDrag)
             {
-                if (hasHit && Vector3.Distance(hit.point, _lastDab) > _paintRadius * 0.25f) AddDab(hit);
+                if (hasHit && Vector3.Distance(hit.point, _lastDab) > _paintRadius * (_brushShape == BrushShape.Spray ? 0.5f : 0.25f)) AddDab(hit);
                 e.Use();
             }
             else if (_painting && e.rawType == EventType.MouseUp) { _painting = false; e.Use(); }
         }
 
-        void AddDab(MeshHit hit)
+        Plane _gradPlane;
+
+        void DrawBrushOutline(Vector3 p, Vector3 n, Color c)
         {
-            if (!M.TryGetPartXform(hit.partId, out var xf)) return;
-            Record("paint");
-            _lastDab = hit.point;
-            var color = _paintColor; color.a = _paintOpacity;
-            var filters = _paintParts.Count == 0 ? new List<int> { -1 } : _paintParts.ToList();
+            if (_brushShape == BrushShape.Round || _brushShape == BrushShape.Spray)
+            {
+                _vp.WorldCircle(p, n, _paintRadius, 2f, c);
+                _vp.WorldCircle(p, n, _paintRadius * Mathf.Lerp(0.2f, 1f, _paintHardness), 1f, Ui.Ink);
+                return;
+            }
+            // the outline of the shaped nib, as the canvas will stamp it
+            var up = BrushUp(n); var side = Vector3.Cross(n, up);
+            var pts = new List<Vector3>();
+            const int N = 60;
+            for (int i = 0; i < N; i++)
+            {
+                float a = i * Mathf.PI * 2f / N;
+                float cu = Mathf.Cos(a), sv = Mathf.Sin(a), r;
+                switch (_brushShape)
+                {
+                    case BrushShape.Square: r = 1f / Mathf.Max(Mathf.Abs(cu), Mathf.Abs(sv)); break;
+                    case BrushShape.Flat: r = 1f / Mathf.Sqrt(cu * cu + sv * sv / 0.09f); break;
+                    default: { float k = Mathf.Abs(Mathf.Cos(2.5f * a)); r = 0.42f + 0.58f * k * k * k; break; }
+                }
+                pts.Add(p + (up * cu + side * sv) * r * _paintRadius);
+            }
+            for (int i = 0; i < N; i++) _vp.WorldLine(pts[i], pts[(i + 1) % N], 2f, c);
+        }
+
+        /// <summary>Shaped brushes stand upright on screen: the camera's up, laid onto the surface.</summary>
+        Vector3 BrushUp(Vector3 n)
+        {
+            var up = _vp.Cam.transform.up;
+            up -= n * Vector3.Dot(up, n);
+            if (up.sqrMagnitude < 1e-6f) up = _vp.Cam.transform.right - n * Vector3.Dot(_vp.Cam.transform.right, n);
+            return up.normalized;
+        }
+
+        /// <summary>The painted colour under a hit (for the colour pickers).</summary>
+        Color ColorAt(MeshHit hit)
+        {
             var canvas = _preview.Current?.canvas;
-            RectInt? dirtyAll = null;
+            if (canvas != null && canvas.TrySample(hit.point, hit.partId, out var c)) return c;
+            if (hit.partId < CritterModel.EyePartOffset) { var s = M.FindShape(hit.partId); if (s != null) return s.color; }
+            return _paintColor;
+        }
+
+        /// <summary>The part on the other side of the mirror (or the part itself if it sits on the middle).</summary>
+        int MirrorPart(int partId)
+        {
+            if (partId < 0) return partId;
+            if (partId >= CritterModel.EyePartOffset)
+            {
+                var e = M.FindEye(partId - CritterModel.EyePartOffset);
+                return e != null && e.mirrorPartnerId >= 0 ? e.mirrorPartnerId + CritterModel.EyePartOffset : partId;
+            }
+            var s = M.FindShape(partId);
+            return s != null && s.mirrorPartnerId >= 0 ? s.mirrorPartnerId : partId;
+        }
+
+        void AddGradient(bool everywhere)
+        {
+            if (!M.TryGetPartXform(_gradPart, out var xf)) return;
+            Record("gradient");
+            var a = _paintColor; a.a = 1f; var b = _paintColor2; b.a = 1f;
+            var filters = everywhere ? new List<int> { -1 } : _paintParts.Count > 0 ? _paintParts.ToList() : new List<int> { _gradPart };
+            if (everywhere) M.paint.dabs.RemoveAll(d => d.IsFill);
             foreach (var f in filters)
             {
-                var dab = new PaintDab
+                if (f >= 0) M.paint.dabs.RemoveAll(d => d.filterPartId == f && d.IsFill);
+                M.paint.dabs.Add(PaintDab.Gradient(_gradPart, f, xf.InverseTransformPoint(_gradStart), xf.InverseTransformPoint(_gradEnd), a, b, _gradientForm));
+            }
+            Rebake();
+        }
+
+        void AddDab(MeshHit hit)
+        {
+            Record("paint");
+            _lastDab = hit.point;
+            var canvas = _preview.Current?.canvas;
+            RectInt? dirtyAll = null;
+            void Stamp(int part, Vector3 point, Vector3 normal, Vector3 up, bool mirrored)
+            {
+                if (!M.TryGetPartXform(part, out var xf)) return;
+                var color = _paintColor; color.a = _paintOpacity;
+                var filters = _paintParts.Count == 0 ? new List<int> { -1 } : _paintParts.Select(f => mirrored ? MirrorPart(f) : f).Distinct().ToList();
+                foreach (var f in filters)
                 {
-                    anchorPartId = hit.partId, filterPartId = f, localPos = xf.InverseTransformPoint(hit.point),
-                    radius = _paintRadius, hardness = _paintHardness, color = color,
-                };
-                M.paint.dabs.Add(dab);
-                if (canvas != null && canvas.ApplyDab(M, dab, out var dirty))
-                    dirtyAll = dirtyAll.HasValue ? Union(dirtyAll.Value, dirty) : dirty;
+                    var dab = new PaintDab
+                    {
+                        anchorPartId = part, filterPartId = f, localPos = xf.InverseTransformPoint(point),
+                        radius = _paintRadius, hardness = _paintHardness, color = color,
+                        kind = _paintTool == PaintTool.Erase ? PaintKind.Erase : PaintKind.Paint,
+                        shape = _brushShape,
+                        localNormal = xf.InverseTransformDirection(normal), localAxis = xf.InverseTransformDirection(up),
+                        seed = M.paint.dabs.Count,
+                    };
+                    if (_paintTool == PaintTool.Erase && _eraseOnlyColor) { dab.matchColor = _eraseColor; dab.matchTolerance = _eraseTolerance; }
+                    M.paint.dabs.Add(dab);
+                    if (canvas != null && canvas.ApplyDab(M, dab, out var dirty))
+                        dirtyAll = dirtyAll.HasValue ? Union(dirtyAll.Value, dirty) : dirty;
+                }
+            }
+            var n = hit.normal.normalized;
+            var up = BrushUp(n);
+            Stamp(hit.partId, hit.point, n, up, false);
+            if (_paintMirror)
+            {
+                var mp = CritterOps.MirrorX(hit.point);
+                if (Vector3.Distance(mp, hit.point) > _paintRadius * 0.5f)
+                    Stamp(MirrorPart(hit.partId), mp, CritterOps.MirrorX(n), CritterOps.MirrorX(up), true);
             }
             if (dirtyAll.HasValue) _preview.UploadTextureRect(dirtyAll.Value);
         }

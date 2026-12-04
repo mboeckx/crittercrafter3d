@@ -159,6 +159,26 @@ namespace CritterCrafter
             return Length(px, py) * Math.Sign(px);
         }
 
+        /// <summary>Signed distance to a closed 2D polygon (any simple outline; self-crossing ones use even-odd).</summary>
+        public static float Polygon2D(float px, float py, Vector2[] v)
+        {
+            int n = v.Length;
+            float dx0 = px - v[0].x, dy0 = py - v[0].y;
+            float d = dx0 * dx0 + dy0 * dy0, s = 1f;
+            for (int i = 0, j = n - 1; i < n; j = i, i++)
+            {
+                float ex = v[j].x - v[i].x, ey = v[j].y - v[i].y;
+                float wx = px - v[i].x, wy = py - v[i].y;
+                float ee = ex * ex + ey * ey;
+                float t = ee > 1e-12f ? Clamp((wx * ex + wy * ey) / ee, 0f, 1f) : 0f;
+                float bx = wx - ex * t, by = wy - ey * t;
+                d = Math.Min(d, bx * bx + by * by);
+                bool c1 = py >= v[i].y, c2 = py < v[j].y, c3 = ex * wy > ey * wx;
+                if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
+            }
+            return s * (float)Math.Sqrt(d);
+        }
+
         /// <summary>Vesica (leaf / lens) 2D shape: half-width w, half-length h along y.</summary>
         public static float Vesica2D(float px, float py, float w, float h)
         {

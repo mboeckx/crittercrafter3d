@@ -12,6 +12,28 @@ namespace CritterCrafter.EditorTools
         [SerializeField] float _chainLength = 0.4f;
         [SerializeField] Vector3 _chainDirection = new Vector3(0, 0, -1);
         [SerializeField] bool _moveWithChildren;
+        [SerializeField] bool _showLimits = true, _swing = true, _showLocks;
+        [System.NonSerialized] SwingClock _swingClock;
+        [System.NonSerialized] Dictionary<int, BonePose> _swingPose;
+
+        /// <summary>The bone swinging through its range in the skeleton tab, or null.</summary>
+        BoneNode SwingingBone => tab == Tab.Skeleton && (_showLimits || _showLocks) && _swing && !_boneDraw && GUIUtility.hotControl == 0
+            && SelectedBone is BoneNode b && b.parentId >= 0 && JointSwing.FreeAxes(b).Count > 0 ? b : null;
+
+        static float Now => (float)EditorApplication.timeSinceStartup;
+
+        /// <summary>Poses the preview with the swinging bone. Returns false when nothing swings.</summary>
+        bool SwingTick()
+        {
+            var b = SwingingBone;
+            if (b == null || _preview == null) return false;
+            _swingClock ??= new SwingClock();
+            _swingPose = JointSwing.Pose(M, b, _swingClock.Euler(b, Now));
+            _preview.ApplyPose(_swingPose, null);
+            _previewPosed = true;
+            SceneView.RepaintAll();
+            return true;
+        }
 
         void DrawSkeletonTab()
         {
@@ -20,6 +42,8 @@ namespace CritterCrafter.EditorTools
             CritterStyles.Note("Bones drive the animation. A part either follows one bone rigidly (jaws, shells, claws) or bends " +
                 "smoothly with the bones near it (spines, tails, tentacles). Click the bone dots in the Scene view to pick one.");
             symmetry = EditorGUILayout.ToggleLeft("Symmetry (mirror edits to linked .L/.R bones)", symmetry);
+            DrawAutoRig();
+            Header("Bones");
 
             foreach (var (b, depth) in BoneTree())
             {
@@ -76,8 +100,15 @@ namespace CritterCrafter.EditorTools
             var axis = bone.hingeAxis;
             Vector3 mn = bone.minAngles, mx = bone.maxAngles;
             if (joint == JointType.Hinge)
-            {
                 axis = (Axis)EditorGUILayout.EnumPopup("Hinge axis", bone.hingeAxis);
+            bool changedBefore = GUI.changed;
+            _showLimits = EditorGUILayout.Foldout(_showLimits, "How far it can turn", true);
+            if (_showLimits)
+                _swing = EditorGUILayout.ToggleLeft(new GUIContent("Swing the bone to show its range", "While this is open, the selected bone (and its mirror) keeps turning through every angle its limits allow. Changing a limit shows that limit for a moment."), _swing);
+            GUI.changed = changedBefore;
+            if (!_showLimits) { }
+            else if (joint == JointType.Hinge)
+            {
                 int a = (int)axis;
                 float lo = mn[a], hi = mx[a];
                 LimitSlider($"Angle range ({axis})", ref lo, ref hi);
@@ -94,6 +125,8 @@ namespace CritterCrafter.EditorTools
             if (EditorGUI.EndChangeCheck())
             {
                 RecordUndo("Edit bone");
+                var edited = JointSwing.Edited(bone.minAngles, bone.maxAngles, mn, mx);
+                (_swingClock ??= new SwingClock()).Edited(edited.axis, edited.angle, Now);
                 var delta = pos - bone.position;
                 bone.name = name; bone.parentId = parent; bone.position = pos; bone.joint = joint; bone.hingeAxis = axis; bone.minAngles = mn; bone.maxAngles = mx;
                 if (_moveWithChildren) foreach (var d in Descendants(bone.id)) { var db = M.FindBone(d); db.position += delta; SyncMirror(db); }
@@ -129,6 +162,25 @@ namespace CritterCrafter.EditorTools
                 bool on = e.boneId == bone.id;
                 bool n = EditorGUILayout.ToggleLeft(e.name + "  (eye)", on);
                 if (n != on) { RecordUndo("Bind eye"); e.boneId = n ? bone.id : -1; Changed(); }
+            }
+
+            if (bone.parentId < 0) return;
+            int lockedCount = M.shapes.Count(s => s.lockedBones != null && s.lockedBones.Contains(bone.id));
+            _showLocks = EditorGUILayout.Foldout(_showLocks, $"Parts this bone can't move ({lockedCount})", true);
+            if (!_showLocks) return;
+            CritterStyles.Note("Ticked parts stay put when this bone, or a bone further down its chain, turns. They still follow the bones above it. Locked parts are outlined in the Scene view.");
+            foreach (var s in M.shapes.Where(x => x.IsAdditive).ToList())
+            {
+                bool direct = s.lockedBones != null && s.lockedBones.Contains(bone.id);
+                var above = !direct && CritterOps.IsLockedFrom(M, s, bone.id)
+                    ? M.bones.FirstOrDefault(b => b.id != bone.id && s.lockedBones.Contains(b.id) && CritterOps.Descendants(M, b.id).Contains(bone.id)) : null;
+                bool n;
+                using (new EditorGUI.DisabledScope(above != null))
+                    n = EditorGUILayout.ToggleLeft(s.name + (above != null ? $"  (locked by {above.name})" : ""), direct || above != null);
+                if (above != null || n == direct) continue;
+                RecordUndo(n ? "Lock part" : "Unlock part");
+                CritterOps.SetLocked(M, s, bone, n, symmetry);
+                Changed();
             }
         }
 
@@ -210,7 +262,16 @@ namespace CritterCrafter.EditorTools
         void SkeletonSceneGUI(SceneView sv)
         {
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
-            DrawBones(b => b.position, true);
+            // the dots follow the swing preview while it runs
+            var posed = SwingingBone != null && _swingPose != null ? CritterOps.PosedBonePositions(M, _swingPose) : null;
+            DrawBones(b => posed != null && posed.TryGetValue(b.id, out var pp) ? pp : b.position, true);
+            if (_showLocks && SelectedBone is BoneNode lb && Event.current.type == EventType.Repaint)
+            {
+                Handles.color = new Color(0.6f, 0.6f, 0.65f, 0.9f);
+                foreach (var s in M.shapes)
+                    if (CritterOps.IsLockedFrom(M, s, lb.id)) { var bb = AutoRig.PartBounds(s); Handles.DrawWireCube(bb.center, bb.size); }
+            }
+            if (_boneDraw) { BoneStrokeSceneGUI(sv); return; }
             var bone = SelectedBone;
             if (bone != null)
             {
@@ -227,6 +288,128 @@ namespace CritterCrafter.EditorTools
                 }
             }
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
+        }
+
+        // ------------------------------------------------------------------ auto rig and drawn bones
+
+        [SerializeField] bool _showTags = true;
+        [SerializeField] int _boneDrawCount = 4;
+        bool _boneDraw, _boneStroking;
+        string _rigReport;
+        readonly List<Vector3> _boneStroke = new List<Vector3>();
+        Vector3 _bonePlanePoint, _bonePlaneNormal;
+
+        void DrawAutoRig()
+        {
+            Header("Auto rig");
+            CritterStyles.Note("Tag what each part is (body, head, leg, arm, ear, mouth...), then build: a spine, neck, head, jaw and " +
+                "bones down every limb, fitted to the parts. It replaces the current bones (undo brings them back).");
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (GUILayout.Button("Guess tags"))
+                {
+                    RecordUndo("Guess tags");
+                    int n = AutoRig.GuessRoles(M);
+                    _rigReport = n > 0 ? $"Tagged {n} part(s) from their names and places. Check them below." : "Nothing new to guess: tag the rest by hand.";
+                    Changed();
+                }
+                if (GUILayout.Button("Build skeleton"))
+                {
+                    RecordUndo("Auto rig");
+                    var r = AutoRig.Build(M);
+                    _rigReport = r.bonesAdded > 0 ? $"Made {r.bonesAdded} bones. " + string.Join(" ", r.notes) : string.Join(" ", r.notes);
+                    selBone = -1;
+                    Changed();
+                }
+            }
+            if (!string.IsNullOrEmpty(_rigReport)) EditorGUILayout.HelpBox(_rigReport, MessageType.None);
+            _showTags = EditorGUILayout.Foldout(_showTags, "Part tags", true);
+            if (_showTags)
+            {
+                EditorGUI.indentLevel++;
+                foreach (var s in M.shapes.Where(x => x.IsAdditive).ToList())
+                {
+                    EditorGUI.BeginChangeCheck();
+                    var role = (PartRole)EditorGUILayout.EnumPopup(s.name, s.role);
+                    if (!EditorGUI.EndChangeCheck()) continue;
+                    RecordUndo("Tag part");
+                    s.role = role;
+                    var partner = M.FindShape(s.mirrorPartnerId);
+                    if (symmetry && partner != null) partner.role = role;
+                    Changed(true);
+                }
+                EditorGUI.indentLevel--;
+            }
+
+            Header("Draw bones");
+            bool d = GUILayout.Toggle(_boneDraw, _boneDraw ? "drawing bones in the Scene view (click to stop)" : "draw bones in the Scene view", CritterStyles.Button);
+            if (d != _boneDraw) { _boneDraw = d; SceneView.RepaintAll(); }
+            if (_boneDraw)
+                EditorGUILayout.HelpBox("Drag along a leg, tail or tentacle: bones are spread along the line and hang off the selected bone " +
+                    "(or the nearest one). With symmetry on, strokes off the middle are mirrored. Esc stops.", MessageType.None);
+            _boneDrawCount = EditorGUILayout.IntSlider("Bones per stroke", _boneDrawCount, 1, 16);
+        }
+
+        void BoneStrokeSceneGUI(SceneView sv)
+        {
+            var e = Event.current;
+            int id = GUIUtility.GetControlID(FocusType.Passive);
+            HandleUtility.AddDefaultControl(id);
+            if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape) { _boneDraw = false; _boneStroking = false; e.Use(); Repaint(); return; }
+            if (e.type == EventType.Repaint && _boneStroke.Count > 1)
+            {
+                Handles.color = CritterStyles.Clay;
+                Handles.DrawAAPolyLine(3f, _boneStroke.ToArray());
+                foreach (var p in CritterOps.Resample(_boneStroke, _boneDrawCount + 1))
+                    Handles.SphereHandleCap(0, p, Quaternion.identity, HandleUtility.GetHandleSize(p) * 0.06f, EventType.Repaint);
+            }
+            if (e.type == EventType.MouseDown && e.button == 0 && !e.alt && HandleUtility.nearestControl == id)
+            {
+                _boneStroke.Clear();
+                _bonePlaneNormal = -sv.camera.transform.forward;
+                _bonePlanePoint = RaycastCreature(e.mousePosition, out var hit) ? hit.point : SelectedBone?.position ?? sv.pivot;
+                AddBonePoint(e.mousePosition);
+                _boneStroking = true;
+                GUIUtility.hotControl = id;
+                e.Use();
+                return;
+            }
+            if (!_boneStroking) return;
+            if (e.type == EventType.MouseDrag) { AddBonePoint(e.mousePosition); e.Use(); sv.Repaint(); }
+            else if (e.type == EventType.MouseUp)
+            {
+                _boneStroking = false;
+                GUIUtility.hotControl = 0;
+                if (_boneStroke.Count > 1 && CritterOps.StrokeLength(_boneStroke) > 0.01f)
+                {
+                    RecordUndo("Draw bones");
+                    var parent = SelectedBone ?? M.bones.OrderBy(b => (b.position - _boneStroke[0]).sqrMagnitude).FirstOrDefault();
+                    var added = CritterOps.BonesFromStroke(M, parent, _boneStroke, _boneDrawCount, "Bone");
+                    if (added.Count > 0)
+                    {
+                        string side = _boneStroke[0].x > 0.02f ? ".L" : _boneStroke[0].x < -0.02f ? ".R" : "";
+                        int baseNo = M.bones.Count - added.Count;
+                        for (int i = 0; i < added.Count; i++) added[i].name = $"Bone{baseNo + i}{side}";
+                        if (symmetry && side != "") CritterOps.MirrorBoneBranch(M, added[0]);
+                        selBone = added[added.Count - 1].id;
+                    }
+                    Changed();
+                }
+                _boneStroke.Clear();
+                e.Use(); Repaint();
+            }
+        }
+
+        void AddBonePoint(Vector2 gui)
+        {
+            var ray = HandleUtility.GUIPointToWorldRay(gui);
+            float denom = Vector3.Dot(ray.direction, _bonePlaneNormal);
+            if (Mathf.Abs(denom) < 1e-5f) return;
+            float t = Vector3.Dot(_bonePlanePoint - ray.origin, _bonePlaneNormal) / denom;
+            if (t <= 0) return;
+            var p = ray.origin + ray.direction * t;
+            if (_boneStroke.Count > 0 && (p - _boneStroke[_boneStroke.Count - 1]).magnitude < HandleUtility.GetHandleSize(p) * 0.02f) return;
+            _boneStroke.Add(p);
         }
     }
 }

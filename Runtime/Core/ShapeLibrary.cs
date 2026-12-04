@@ -68,7 +68,20 @@ namespace CritterCrafter
                 Basic(ShapeType.Crescent, "Crescent", thick: true, setup: s => s.thickness = 0.3f),
                 Basic(ShapeType.Teardrop, "Teardrop", taper: true, setup: s => s.taper = 0.1f),
                 Basic(ShapeType.Leaf, "Leaf / Fin", round: true, thick: true, setup: s => { s.thickness = 0.08f; s.roundness = 0.03f; }),
+                Basic(ShapeType.Bolt, "Lightning Bolt", round: true, thick: true, taper: true, angle: true, count: true,
+                      setup: s => { s.scale = new Vector3(0.4f, 0.8f, 0.12f); s.count = 3; s.angle = 50f; s.thickness = 0.24f; s.taper = 0.9f; s.roundness = 0.06f; }),
 
+                new Entry
+                {
+                    name = "Sketch", category = "Advanced", usesRoundness = true,
+                    create = m =>
+                    {
+                        var s = NewShape(m, ShapeType.Sketch, "Sketch");
+                        s.scale = new Vector3(0.6f, 0.25f, 0.6f); s.roundness = 0.03f;
+                        s.outline = DefaultSketch();
+                        return s;
+                    }
+                },
                 Advanced("Snake Body", s =>
                 {
                     s.scale = Vector3.one;
@@ -166,12 +179,31 @@ namespace CritterCrafter
             return l;
         }
 
-        public static bool UsesRoundness(ShapeType t) => t == ShapeType.Cube || t == ShapeType.Cylinder || t == ShapeType.Cone || t == ShapeType.Pyramid ||
+        /// <summary>A five-lobed flower outline, so a new sketch shape shows what it is before you draw your own.</summary>
+        public static List<Vector2> DefaultSketch()
+        {
+            var l = new List<Vector2>();
+            for (int i = 0; i < 64; i++)
+            {
+                float a = i * Mathf.PI * 2f / 64;
+                float r = 0.36f + 0.12f * Mathf.Cos(5f * a);
+                l.Add(new Vector2(Mathf.Cos(a) * r, Mathf.Sin(a) * r));
+            }
+            return l;
+        }
+
+        public static bool UsesRoundness(ShapeType t) => t == ShapeType.Bolt || t == ShapeType.Sketch || t == ShapeType.Cube || t == ShapeType.Cylinder || t == ShapeType.Cone || t == ShapeType.Pyramid ||
                                                          t == ShapeType.TriPrism || t == ShapeType.Wedge || t == ShapeType.Tube || t == ShapeType.Star || t == ShapeType.Leaf;
-        public static bool UsesThickness(ShapeType t) => t == ShapeType.Torus || t == ShapeType.Tube || t == ShapeType.Arc || t == ShapeType.Link ||
+        public static bool UsesThickness(ShapeType t) => t == ShapeType.Bolt || t == ShapeType.Torus || t == ShapeType.Tube || t == ShapeType.Arc || t == ShapeType.Link ||
                                                          t == ShapeType.Bean || t == ShapeType.Crescent || t == ShapeType.Leaf;
-        public static bool UsesTaper(ShapeType t) => t == ShapeType.Cone || t == ShapeType.Egg || t == ShapeType.Star || t == ShapeType.RoundCone || t == ShapeType.Teardrop;
-        public static bool UsesAngle(ShapeType t) => t == ShapeType.Arc || t == ShapeType.Bean;
-        public static bool UsesCount(ShapeType t) => t == ShapeType.Star;
+        public static bool UsesTaper(ShapeType t) => t == ShapeType.Bolt || t == ShapeType.Cone || t == ShapeType.Egg || t == ShapeType.Star || t == ShapeType.RoundCone || t == ShapeType.Teardrop;
+        public static bool UsesAngle(ShapeType t) => t == ShapeType.Arc || t == ShapeType.Bean || t == ShapeType.Bolt;
+        public static bool UsesCount(ShapeType t) => t == ShapeType.Star || t == ShapeType.Bolt;
+
+        /// <summary>What the shared settings are called on a shape (a bolt's "points" are its zigzags, and so on).</summary>
+        public static string CountLabel(ShapeType t) => t == ShapeType.Bolt ? "zigzags" : "points";
+        public static string AngleLabel(ShapeType t) => t == ShapeType.Bolt ? "zig lean" : "angle";
+        public static string ThicknessLabel(ShapeType t) => t == ShapeType.Bolt ? "width" : "thickness";
+        public static float MaxAngle(ShapeType t) => t == ShapeType.Bean ? 180f : t == ShapeType.Bolt ? 80f : 360f;
     }
 }

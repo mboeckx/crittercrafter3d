@@ -118,6 +118,18 @@ namespace CritterCrafter.App
             if (Ui.Btn("delete keyframe")) { Record("delete key"); clip.keys.Remove(existing); SamplePose(); }
             GUI.enabled = true;
             GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            if (Ui.Btn("copy key")) CopyKey(clip);
+            GUI.enabled = _keyClipboard != null;
+            if (Ui.Btn("paste key here")) PasteKey(clip);
+            GUI.enabled = true;
+            GUILayout.EndHorizontal();
+            if (existing != null)
+            {
+                float kt = Ui.Slider("key time", existing.time, 0f, clip.length);
+                if (!Mathf.Approximately(kt, existing.time)) { Record("move key"); existing.time = kt; _time = kt; SamplePose(); }
+            }
+            Ui.Note("Drag a key on the timeline to move it. Copy a key and paste it at another time to repeat a pose.");
             _autoKey = Ui.Toggle("auto-key (every pose change is recorded)", _autoKey);
             if (_poseDirty && !_autoKey) Ui.Attention("This pose has changes that are not keyed yet.");
 
@@ -131,6 +143,8 @@ namespace CritterCrafter.App
             GUI.enabled = true;
             if (Ui.Btn("reset pose")) { foreach (var b in M.bones) _anim[b.id] = new BonePose { boneId = b.id }; PoseEdited(); }
             GUILayout.EndHorizontal();
+
+            if (M.mouths.Count > 0) DrawMouthPose();
 
             Ui.Section("eye blinking");
             Ui.Note("Blinking runs on its own timer, on top of any clip. It is exported as its own animation as well.");
@@ -147,6 +161,36 @@ namespace CritterCrafter.App
                 bl.enabled = en; bl.minInterval = Mathf.Max(0.05f, mn); bl.maxInterval = Mathf.Max(bl.minInterval, mx); bl.duration = dur; bl.synchronized = sync;
             }
             _previewBlink = Ui.Toggle("show blinking here", _previewBlink);
+        }
+
+        int _mouthIndex;
+        static readonly string[] MouthPresetNames = MouthMesher.Presets.Select(p => p.name).ToArray();
+
+        /// <summary>Speech and scream shapes for the mouth(s): presets plus open / wide / smile / round sliders.</summary>
+        void DrawMouthPose()
+        {
+            Ui.Section("mouth");
+            if (M.mouths.Count > 1)
+                _mouthIndex = Ui.ChoiceRows(Mathf.Clamp(_mouthIndex, 0, M.mouths.Count - 1), M.mouths.Select(x => x.name).ToArray(), 3);
+            var mo = M.mouths[Mathf.Clamp(_mouthIndex, 0, M.mouths.Count - 1)];
+            Ui.Note("Pick a sound or a face, or shape the mouth with the sliders. Key it like any pose; between keys the mouth morphs smoothly.");
+            int preset = Ui.ChoiceRows(-1, MouthPresetNames, 4);
+            var cur = CritterOps.GetMouthShape(mo, PoseOf);
+            GUI.changed = false;
+            var sh = cur;
+            sh.open = Ui.Slider("open", cur.open, 0f, 1f);
+            sh.wide = Ui.Slider("wide", cur.wide, -1f, 1f);
+            sh.smile = Ui.Slider("smile", cur.smile, -1f, 1f);
+            sh.round = Ui.Slider("round (oo)", cur.round, 0f, 1f);
+            bool rest = Ui.Btn("rest mouth");
+            if (preset >= 0) sh = MouthMesher.Presets[preset].shape;
+            if (rest) sh = MouthMesher.Shape.Rest(mo);
+            if (GUI.changed || preset >= 0 || rest)
+            {
+                Record("pose mouth");
+                CritterOps.SetMouthShape(mo, sh, PoseOf);
+                PoseEdited();
+            }
         }
 
         void DrawTimeline(CritterClip clip)
@@ -170,7 +214,29 @@ namespace CritterCrafter.App
             Ui.Rect(new Rect(cx - 1, r.y, 2, r.height), Ui.Ink);
             var e = Event.current;
             int id = GUIUtility.GetControlID(FocusType.Passive);
-            if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition)) GUIUtility.hotControl = id;
+            float KeyX(AnimKeyframe k) => r.x + r.width * (k.time / Mathf.Max(clip.length, 1e-3f));
+            if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
+            {
+                // pressing on a key picks it up: dragging moves it, a plain click jumps to it
+                _dragKey = clip.keys.Where(k => Mathf.Abs(KeyX(k) - e.mousePosition.x) < 6).OrderBy(k => Mathf.Abs(KeyX(k) - e.mousePosition.x)).FirstOrDefault();
+                _dragKeyMoved = false; _dragKeyStartX = e.mousePosition.x;
+                GUIUtility.hotControl = id;
+            }
+            if (GUIUtility.hotControl == id && _dragKey != null && e.type == EventType.MouseDrag)
+            {
+                if (!_dragKeyMoved && Mathf.Abs(e.mousePosition.x - _dragKeyStartX) > 3) { _dragKeyMoved = true; Record("move key"); }
+                if (_dragKeyMoved)
+                {
+                    float t = Mathf.Clamp((e.mousePosition.x - r.x) / r.width * clip.length, 0, clip.length);
+                    _dragKey.time = Mathf.Round(t * 60f) / 60f;   // whole frames at 60 fps
+                    _time = _dragKey.time;
+                    _playing = false;
+                    SamplePose();
+                    e.Use();
+                    return;
+                }
+            }
+            if (e.rawType == EventType.MouseUp && GUIUtility.hotControl == id) _dragKey = null;
             if (GUIUtility.hotControl == id && (e.type == EventType.MouseDown || e.type == EventType.MouseDrag))
             {
                 float t = (e.mousePosition.x - r.x) / r.width * clip.length;
@@ -181,6 +247,26 @@ namespace CritterCrafter.App
                 e.Use();
             }
             if (GUIUtility.hotControl == id && e.rawType == EventType.MouseUp) { GUIUtility.hotControl = 0; e.Use(); }
+        }
+
+        AnimKeyframe _keyClipboard, _dragKey;
+        bool _dragKeyMoved;
+        float _dragKeyStartX;
+
+        void CopyKey(CritterClip clip)
+        {
+            var k = KeyAt(clip, _time);
+            _keyClipboard = new AnimKeyframe { time = _time, poses = (k != null ? k.poses : M.bones.Select(b => PoseOf(b.id))).Select(p => p.Clone()).ToList() };
+        }
+
+        void PasteKey(CritterClip clip)
+        {
+            if (_keyClipboard == null) return;
+            Record("paste key");
+            var k = KeyAt(clip, _time);
+            if (k == null) { k = new AnimKeyframe { time = _time }; clip.keys.Add(k); }
+            k.poses = _keyClipboard.poses.Select(p => p.Clone()).ToList();
+            SamplePose();
         }
 
         static AnimKeyframe KeyAt(CritterClip clip, float t) => clip.keys.FirstOrDefault(k => Mathf.Abs(k.time - t) < 1f / 120f);
@@ -258,17 +344,19 @@ namespace CritterCrafter.App
             {
                 var p = PoseOf(bone.id);
                 var pos = tr.position; var rot = tr.rotation; var sc = p.scale;
-                var mode = bone.parentId < 0 && _gizmoMode == Gizmo.Mode.Move ? Gizmo.Mode.Move : _gizmoMode == Gizmo.Mode.Scale ? Gizmo.Mode.Scale : Gizmo.Mode.Rotate;
+                var mode = bone.parentId < 0 && (_gizmoMode == Gizmo.Mode.Move || _gizmoMode == Gizmo.Mode.All) ? _gizmoMode
+                         : _gizmoMode == Gizmo.Mode.Scale ? Gizmo.Mode.Scale : Gizmo.Mode.Rotate;
                 if (_gizmo.Do(_vp, mode, ref pos, ref rot, ref sc))
                 {
                     Record("pose");
-                    if (mode == Gizmo.Mode.Move)
+                    var act = _gizmo.ActiveMode;
+                    if (act == Gizmo.Mode.Move)
                     {
                         var parentPos = tr.parent != null ? tr.parent.InverseTransformPoint(pos) : pos;
                         build.rig.GetLocalRest(build.rig.boneIdToIndex[bone.id], out var lp, out _);
                         p.offset = parentPos - lp;
                     }
-                    else if (mode == Gizmo.Mode.Scale) p.scale = CritterMath.Max(sc, 0.05f);
+                    else if (act == Gizmo.Mode.Scale) p.scale = CritterMath.Max(sc, 0.05f);
                     else
                     {
                         var parentRot = tr.parent != null ? tr.parent.rotation : Quaternion.identity;
@@ -285,7 +373,9 @@ namespace CritterCrafter.App
             int hit = DrawBones(b => T(b) != null ? T(b).position : b.position);
             if (hit >= 0) selBone = hit;
             if (bone != null)
-                _gizmoMode = (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 220, 26), (int)_gizmoMode, bone.parentId < 0 ? "move" : "-", "rotate", "scale");
+                _gizmoMode = bone.parentId < 0
+                    ? (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 290, 26), (int)_gizmoMode, "move", "rotate", "scale", "all")
+                    : (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 220, 26), (int)_gizmoMode, "-", "rotate", "scale");
         }
     }
 }

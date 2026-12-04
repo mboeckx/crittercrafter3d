@@ -9,11 +9,22 @@ namespace CritterCrafter
         // ---- Basic primitives ----
         Sphere, Cube, Cylinder, Cone, Capsule, Torus, Egg, Pyramid, Octahedron, HexPrism,
         TriPrism, Wedge, Dome, Tube, Arc, Star, Link, RoundCone, Bean, Crescent, Teardrop, Leaf,
+        /// <summary>Lightning bolt: a zigzag band (count = zigzags, angle = how far each zig leans, thickness = width, taper = sharp tip).</summary>
+        Bolt,
         // ---- Advanced ----
         /// <summary>Chain of control points with individual radii (snake, tentacle, claw, horn, limb...).</summary>
         Spline = 100,
         /// <summary>An imported external mesh (voxelised into a distance grid, see <see cref="MeshVolume"/>).</summary>
         ImportedMesh = 101,
+        /// <summary>A drawn 2D outline (in local XZ) pulled up along Y. Combine with top width/depth to narrow the top.</summary>
+        Sketch = 102,
+    }
+
+    /// <summary>Body-part tag used by the auto rig. Append only: the values are saved.</summary>
+    public enum PartRole
+    {
+        None, Body, Head, Neck, Arm, Hand, Leg, Foot, Tail, Ear, Wing, Fin, Tentacle, Antenna,
+        Horn, Mouth, Jaw, Cheek, Nose, Brow, Eye, Hair, Accessory,
     }
 
     public enum BlendMode
@@ -55,6 +66,13 @@ namespace CritterCrafter
         [Tooltip("Angle in degrees (arc opening, bean bend)")] public float angle = 180f;
         [Tooltip("Number of points (star)")] public int count = 5;
 
+        // Deforms that work on every shape (added in 0.5; zero = off, so older files are unchanged).
+        [Tooltip("Bends the shape along its height, in degrees (90 = a quarter circle)")] public float bend;
+        [Tooltip("Which way it bends, in degrees around its own up axis (0 = towards its +X)")] public float bendDirection;
+        [Tooltip("Narrows the top of the shape per axis: 0.5 = top half as wide (X) / deep (Z) as the bottom; negative flares it")]
+        public Vector2 topTaper;
+        public bool HasDeform => bend != 0f || topTaper != Vector2.zero;
+
         public BlendMode blend = BlendMode.SmoothUnion;
         [Tooltip("How far the clay-like blend reaches (world units). 0 = hard seam.")]
         public float blendRadius = 0.1f;
@@ -67,6 +85,10 @@ namespace CritterCrafter
         public int boneId = -1;
         [Tooltip("Shape kept mirrored on the X axis with this one (-1 = none)")]
         public int mirrorPartnerId = -1;
+        [Tooltip("Bones that may not move this part: turning one of them (or a bone further down its chain) leaves the part where it is")]
+        public List<int> lockedBones = new List<int>();
+        [Tooltip("What this part is (body, head, leg, ...). The auto rig builds bones from these tags.")]
+        public PartRole role = PartRole.None;
 
         // Spline-only data (local space of the shape)
         public List<SplinePoint> splinePoints = new List<SplinePoint>();
@@ -75,12 +97,17 @@ namespace CritterCrafter
         // Imported mesh only
         public int volumeId = -1;
 
+        // Sketch only: closed outline in local XZ (x, z), inside the -0.5..0.5 square
+        public List<Vector2> outline = new List<Vector2>();
+
         public ShapeNode Clone()
         {
             var c = (ShapeNode)MemberwiseClone();
             c.cutTargets = new List<int>(cutTargets);
+            c.lockedBones = lockedBones != null ? new List<int>(lockedBones) : new List<int>();
             c.splinePoints = new List<SplinePoint>();
             foreach (var sp in splinePoints) c.splinePoints.Add(new SplinePoint(sp.position, sp.radius));
+            c.outline = outline != null ? new List<Vector2>(outline) : new List<Vector2>();
             return c;
         }
 
@@ -103,7 +130,7 @@ namespace CritterCrafter
         public SculptStroke Clone() => (SculptStroke)MemberwiseClone();
     }
 
-    public enum EyeStyle { Round, Slit, Goat, Cartoon, Bug, Almond }
+    public enum EyeStyle { Round, Slit, Goat, Cartoon, Bug, Almond, Serious, Angry, Anime, AnimeStar }
 
     [Serializable]
     public class EyeNode
@@ -123,6 +150,8 @@ namespace CritterCrafter
         public bool hasLid = true;
         public Color lidColor = new Color(0.45f, 0.65f, 0.38f);
         [Range(0f, 90f)] public float lidOpenAngle = 55f;
+        [Tooltip("Slants the lid: positive lowers the corner nearest the middle of the creature (angry), negative raises it (sad)")]
+        [Range(-45f, 45f)] public float lidTilt;
         public int boneId = -1;
         public int mirrorPartnerId = -1;
         public EyeNode Clone() => (EyeNode)MemberwiseClone();
@@ -161,6 +190,40 @@ namespace CritterCrafter
             }
             return r;
         }
+    }
+
+    public enum MouthStyle { Smile, Toothy, Monster, Fangs, Anime, Cat, Beak }
+
+    /// <summary>
+    /// A mouth stuck on the surface: lips, a dark inside, teeth and a tongue. It owns four bones (upper lip,
+    /// lower lip, left and right corner) so speech and screams are plain bone poses that export like any other.
+    /// open / wide / smile / round are its resting shape; poses move the bones away from it.
+    /// </summary>
+    [Serializable]
+    public class MouthNode
+    {
+        public int id;
+        public string name = "Mouth";
+        public bool visible = true;
+        public MouthStyle style = MouthStyle.Smile;
+        public Vector3 position;
+        public Vector3 rotation;            // the mouth faces local +Z, its width runs along local X
+        [Tooltip("Width of the mouth")] public float size = 0.22f;
+        [Range(0f, 1f)] public float open = 0.25f;
+        [Range(-1f, 1f)] public float wide;
+        [Range(-1f, 1f)] public float smile = 0.3f;
+        [Range(0f, 1f)] public float round;
+        [Tooltip("Lip thickness (relative to the width)")] public float lipThickness = 0.1f;
+        public bool teeth = true;
+        public bool tongue = true;
+        public Color lipColor = new Color(0.62f, 0.32f, 0.3f);
+        public Color insideColor = new Color(0.22f, 0.06f, 0.07f);
+        public Color teethColor = new Color(0.97f, 0.96f, 0.9f);
+        public Color tongueColor = new Color(0.86f, 0.42f, 0.45f);
+        [Tooltip("Bone the mouth rides on (-1 = nearest)")] public int boneId = -1;
+        // generated bones (kept in CritterModel.bones)
+        public int upperBoneId = -1, lowerBoneId = -1, cornerLBoneId = -1, cornerRBoneId = -1;
+        public MouthNode Clone() => (MouthNode)MemberwiseClone();
     }
 
     [Serializable]
@@ -217,11 +280,35 @@ namespace CritterCrafter
         public float radius;         // world units; negative = fill (covers the whole filtered part)
         public float hardness;       // 0..1
         public Color color;          // alpha = opacity
+        // Added in 0.5. Every default below means the old behaviour, so older files load unchanged.
+        public PaintKind kind;       // paint, erase (back to the colour under the brush strokes) or gradient fill
+        public BrushShape shape;
+        public Vector3 localNormal;  // surface normal at the dab (anchor space); orients shaped brushes
+        public Vector3 localAxis;    // brush "up" on the surface (anchor space)
+        public Color matchColor;     // when matchTolerance > 0, only texels close to this colour are changed
+        public float matchTolerance;
+        public Vector3 localEnd;     // gradient: end point (anchor space); localPos is the start
+        public Color color2;         // gradient: colour at the end
+        public GradientForm gradientForm;
+        public int seed;             // spray pattern
         public bool IsFill => radius < 0f;
+        /// <summary>Furthest a brush dab reaches from its centre (square corners stick out of the circle).</summary>
+        public float Reach => shape == BrushShape.Square ? radius * 1.4143f : radius;
 
         public static PaintDab Fill(int partFilter, Color c) =>
             new PaintDab { anchorPartId = -1, filterPartId = partFilter, radius = -1f, hardness = 1f, color = c };
+
+        public static PaintDab Gradient(int anchorPart, int partFilter, Vector3 localStart, Vector3 localEnd, Color a, Color b, GradientForm form) =>
+            new PaintDab
+            {
+                anchorPartId = anchorPart, filterPartId = partFilter, radius = -1f, hardness = 1f, kind = PaintKind.Gradient,
+                localPos = localStart, localEnd = localEnd, color = a, color2 = b, gradientForm = form,
+            };
     }
+
+    public enum PaintKind { Paint, Erase, Gradient }
+    public enum BrushShape { Round, Square, Flat, Star, Spray }
+    public enum GradientForm { Linear, Radial, Mirrored }
 
     [Serializable]
     public class PaintSettings
@@ -273,10 +360,15 @@ namespace CritterCrafter
     public class CritterModel
     {
         public const int EyePartOffset = 100000;
+        /// <summary>Mouth part ids: mouth id + this. Above the eye range, so "not a shape" checks still hold.</summary>
+        public const int MouthPartOffset = 200000;
+        public static bool IsMouthPart(int partId) => partId >= MouthPartOffset;
+        public static bool IsEyePart(int partId) => partId >= EyePartOffset && partId < MouthPartOffset;
 
         public List<ShapeNode> shapes = new List<ShapeNode>();
         public List<SculptStroke> sculpt = new List<SculptStroke>();
         public List<EyeNode> eyes = new List<EyeNode>();
+        public List<MouthNode> mouths = new List<MouthNode>();
         public List<BoneNode> bones = new List<BoneNode>();
         public List<CritterClip> clips = new List<CritterClip>();
         public List<MeshVolume> volumes = new List<MeshVolume>();
@@ -296,6 +388,7 @@ namespace CritterCrafter
             c.shapes = new List<ShapeNode>(); foreach (var s in shapes) c.shapes.Add(s.Clone());
             c.sculpt = new List<SculptStroke>(); foreach (var s in sculpt) c.sculpt.Add(s.Clone());
             c.eyes = new List<EyeNode>(); foreach (var e in eyes) c.eyes.Add(e.Clone());
+            c.mouths = new List<MouthNode>(); foreach (var mo in mouths ?? new List<MouthNode>()) c.mouths.Add(mo.Clone());
             c.bones = new List<BoneNode>(); foreach (var b in bones) c.bones.Add(b.Clone());
             c.clips = new List<CritterClip>();
             foreach (var clip in clips)
@@ -318,6 +411,7 @@ namespace CritterCrafter
 
         public ShapeNode FindShape(int id) { foreach (var s in shapes) if (s.id == id) return s; return null; }
         public EyeNode FindEye(int id) { foreach (var e in eyes) if (e.id == id) return e; return null; }
+        public MouthNode FindMouth(int id) { if (mouths != null) foreach (var mo in mouths) if (mo.id == id) return mo; return null; }
         public BoneNode FindBone(int id) { foreach (var b in bones) if (b.id == id) return b; return null; }
         public MeshVolume FindVolume(int id) { foreach (var v in volumes) if (v.id == id) return v; return null; }
 
@@ -332,7 +426,12 @@ namespace CritterCrafter
         /// <summary>Part transform used for paint and for rigid binding (shape or eye).</summary>
         public bool TryGetPartXform(int partId, out Xform xf)
         {
-            if (partId >= EyePartOffset)
+            if (partId >= MouthPartOffset)
+            {
+                var mo = FindMouth(partId - MouthPartOffset);
+                if (mo != null) { xf = new Xform(mo.position, mo.rotation, Vector3.one * mo.size); return true; }
+            }
+            else if (partId >= EyePartOffset)
             {
                 var e = FindEye(partId - EyePartOffset);
                 if (e != null) { xf = new Xform(e.position, e.rotation, Vector3.one * e.size); return true; }

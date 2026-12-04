@@ -10,7 +10,7 @@ namespace CritterCrafter.App
     {
         Func<MeshHit?, bool> _placing;
         string _placingLabel;
-        bool _showBasic = true, _showAdvanced, _showEyes = true, _showParts, _showImport;
+        bool _showBasic = true, _showAdvanced, _showEyes = true, _showParts, _showImport, _showDraw, _showMouths = true;
         string _partsName = "My parts";
         int _importResolution = 48;
         string _importPath = "";
@@ -27,6 +27,7 @@ namespace CritterCrafter.App
 
             if (Fold(ref _showBasic, "basic shapes")) EntryGrid(ShapeLibrary.Entries.Where(x => x.category == "Basic").ToList());
             if (Fold(ref _showAdvanced, "advanced shapes")) EntryGrid(ShapeLibrary.Entries.Where(x => x.category != "Basic").ToList());
+            if (Fold(ref _showDraw, "draw a shape")) DrawDrawTools();
             if (Fold(ref _showEyes, "eyes"))
             {
                 var styles = (EyeStyle[])Enum.GetValues(typeof(EyeStyle));
@@ -38,11 +39,23 @@ namespace CritterCrafter.App
                         TogglePlacing(label, hit => PlaceEye(st, hit));
                 });
             }
+            if (Fold(ref _showMouths, "mouths"))
+            {
+                var mstyles = (MouthStyle[])Enum.GetValues(typeof(MouthStyle));
+                Ui.Grid(mstyles.Length, 66, 78, ContentWidth, (r, i) =>
+                {
+                    var st = mstyles[i];
+                    string label = st + " mouth";
+                    if (Ui.TileButton(r, Icons.ForMouth(st), st.ToString(), _placingLabel == label && _placing != null))
+                        TogglePlacing(label, hit => PlaceMouth(st, hit));
+                });
+            }
             if (Fold(ref _showParts, "saved parts")) DrawPartSets();
             if (Fold(ref _showImport, "import a mesh (.obj)")) DrawImport();
 
             DrawPartsList();
-            if (SelectedEye != null) DrawEyeInspector(SelectedEye);
+            if (SelectedMouth != null) DrawMouthInspector(SelectedMouth);
+            else if (SelectedEye != null) DrawEyeInspector(SelectedEye);
             else if (SelectedShape != null) DrawShapeInspector(SelectedShape);
         }
 
@@ -68,7 +81,7 @@ namespace CritterCrafter.App
         void TogglePlacing(string label, Func<MeshHit?, bool> action)
         {
             if (_placing != null && _placingLabel == label) { _placing = null; return; }
-            _placing = action; _placingLabel = label;
+            _placing = action; _placingLabel = label; _airDraw = false;
         }
 
         Vector3 DefaultSpawnPoint() => CritterOps.DefaultSpawnPoint(SelectedShape, _preview.Current?.mesh);
@@ -96,10 +109,20 @@ namespace CritterCrafter.App
             if (!additive) selShapes.Clear();
             if (additive && selShapes.Contains(id)) selShapes.Remove(id);
             else if (id >= 0) selShapes.Add(id);
-            selEye = -1; selSpline = -1;
+            selEye = -1; selSpline = -1; selMouth = -1;
         }
 
-        void SelectEye(int id) { selShapes.Clear(); selEye = id; selSpline = -1; }
+        void SelectEye(int id) { selShapes.Clear(); selEye = id; selSpline = -1; selMouth = -1; }
+        void SelectMouth(int id) { selShapes.Clear(); selEye = -1; selSpline = -1; selMouth = id; }
+
+        bool PlaceMouth(MouthStyle style, MeshHit? hit)
+        {
+            Record("add mouth");
+            var mo = CritterOps.PlaceMouth(M, style, hit, DefaultSpawnPoint());
+            SelectMouth(mo.id);
+            Changed();
+            return true;
+        }
 
         // ------------------------------------------------------------------ part sets and import
 
@@ -206,7 +229,7 @@ namespace CritterCrafter.App
 
         void DrawPartsList()
         {
-            Ui.Section($"parts ({M.shapes.Count + M.eyes.Count})");
+            Ui.Section($"parts ({M.shapes.Count + M.eyes.Count + M.mouths.Count})");
             Ui.Note("Order matters: each shape blends into, or cuts, the ones above it.");
             foreach (var s in M.shapes.ToList())
             {
@@ -234,7 +257,18 @@ namespace CritterCrafter.App
                 if (Ui.Clicked(vis)) { Record("visibility"); e.visible = !e.visible; Changed(); }
                 else if (Ui.Clicked(r)) SelectEye(e.id);
             }
-            bool any = selShapes.Count > 0 || SelectedEye != null;
+            foreach (var mo in M.mouths.ToList())
+            {
+                var r = Ui.RowRect(selMouth == mo.id);
+                var vis = new Rect(r.x + 6, r.y + 3, 16, r.height - 6);
+                GUI.Label(vis, mo.visible ? "●" : "○", Ui.MutedLabel);
+                Ui.Swatch(new Rect(r.x + 24, r.y + 6, 10, 10), mo.lipColor);
+                GUI.Label(new Rect(r.x + 40, r.y, r.width - 100, r.height), mo.name, Ui.RowLabel);
+                GUI.Label(new Rect(r.xMax - 60, r.y, 54, r.height), "mouth", Ui.Tag);
+                if (Ui.Clicked(vis)) { Record("visibility"); mo.visible = !mo.visible; Changed(); }
+                else if (Ui.Clicked(r)) SelectMouth(mo.id);
+            }
+            bool any = selShapes.Count > 0 || SelectedEye != null || SelectedMouth != null;
             GUI.enabled = any;
             GUILayout.BeginHorizontal();
             if (Ui.Btn("up")) MoveSelected(-1);
@@ -276,8 +310,9 @@ namespace CritterCrafter.App
 
         void DeleteSelection()
         {
-            if (selShapes.Count == 0 && SelectedEye == null) return;
+            if (selShapes.Count == 0 && SelectedEye == null && SelectedMouth == null) return;
             Record("delete");
+            if (SelectedMouth != null) { CritterOps.DeleteMouth(M, SelectedMouth); selMouth = -1; }
             if (SelectedEye != null) { CritterOps.DeleteEye(M, SelectedEye); selEye = -1; }
             CritterOps.DeleteShapes(M, selShapes);
             selShapes.Clear();
@@ -290,36 +325,75 @@ namespace CritterCrafter.App
 
         void DrawShapeInspector(ShapeNode s)
         {
-            Ui.Section(selShapes.Count > 1 ? $"shape: {s.name} (+{selShapes.Count - 1})" : "shape: " + s.name);
+            var others = selShapes.Select(M.FindShape).Where(o => o != null && o != s).ToList();
+            Ui.Section(others.Count > 0 ? $"shape: {s.name} (+{others.Count})" : "shape: " + s.name);
+            if (others.Count > 0) Ui.Note("Changes go to every selected shape that has the setting.");
             GUI.changed = false;
             string name = Ui.Text("name", s.name);
+            var oldRot = CritterMath.Wrap180(s.rotation);
             var pos = Ui.Vec3("position", s.position);
-            var rot = Ui.Vec3("rotation", CritterMath.Wrap180(s.rotation));
+            var rot = Ui.Vec3("rotation", oldRot);
             var scl = Ui.Vec3("size", s.scale);
             float uni = Ui.Slider("even size", s.scale.x, 0.01f, 3f);
-            if (!Mathf.Approximately(uni, s.scale.x) && s.scale.x > 1e-4f) scl = s.scale * (uni / s.scale.x);
+            bool uniChanged = !Mathf.Approximately(uni, s.scale.x) && s.scale.x > 1e-4f;
             float round = s.roundness, thick = s.thickness, taper = s.taper, angle = s.angle; int count = s.count;
             if (ShapeLibrary.UsesRoundness(s.type)) round = Ui.Slider("roundness", s.roundness, 0f, 0.5f);
-            if (ShapeLibrary.UsesThickness(s.type)) thick = Ui.Slider("thickness", s.thickness, 0.01f, 0.49f);
+            if (ShapeLibrary.UsesThickness(s.type)) thick = Ui.Slider(ShapeLibrary.ThicknessLabel(s.type), s.thickness, 0.01f, 0.49f);
             if (ShapeLibrary.UsesTaper(s.type)) taper = Ui.Slider("taper", s.taper, 0f, 1f);
-            if (ShapeLibrary.UsesAngle(s.type)) angle = Ui.Slider("angle", s.angle, 1f, s.type == ShapeType.Bean ? 180f : 360f);
-            if (ShapeLibrary.UsesCount(s.type)) count = Ui.IntSlider("points", s.count, 3, 12);
+            if (ShapeLibrary.UsesAngle(s.type)) angle = Ui.Slider(ShapeLibrary.AngleLabel(s.type), s.angle, 1f, ShapeLibrary.MaxAngle(s.type));
+            if (ShapeLibrary.UsesCount(s.type)) count = Ui.IntSlider(ShapeLibrary.CountLabel(s.type), s.count, s.type == ShapeType.Bolt ? 1 : 3, 12);
             GUILayout.Space(4);
             var blend = (BlendMode)Ui.LabeledChoice("blend", (int)s.blend, BlendNames);
             float k = s.blendRadius;
             if (blend != BlendMode.HardUnion) k = Ui.Slider(blend == BlendMode.SmoothUnion ? "clay blend" : "edge softness", s.blendRadius, 0f, 0.5f);
+
+            Ui.Section("bend and taper");
+            float bend = Ui.Slider("bend", s.bend, -270f, 270f);
+            float bendDir = s.bendDirection;
+            if (s.bend != 0f || bend != 0f) bendDir = Ui.Slider("bend towards", CritterMath.Wrap180(s.bendDirection), -180f, 180f);
+            float topW = Ui.Slider("top width (x)", 1f - s.topTaper.x, 0.03f, 3f);
+            float topD = Ui.Slider("top depth (z)", 1f - s.topTaper.y, 0.03f, 3f);
+            Ui.Note("Bend curls the shape along its height. Top width/depth scale the top of the shape (1 = same as the bottom, 0.5 = half).");
+            if (s.HasDeform && Ui.Btn("straighten")) { bend = 0f; topW = 1f; topD = 1f; GUI.changed = true; }
+
             if (GUI.changed)
             {
                 Record("edit shape");
                 var delta = pos - s.position;
-                s.name = name; s.position = pos; s.rotation = rot; s.scale = scl;
-                s.roundness = round; s.thickness = thick; s.taper = taper; s.angle = angle; s.count = count;
-                s.blend = blend; s.blendRadius = k;
-                foreach (var other in selShapes.Select(M.FindShape).Where(o => o != null && o != s)) { other.position += delta; Sync(other); }
-                Sync(s);
+                var old = s.Clone(); // compare against the values before this edit
+                s.name = name;
+                foreach (var t in others.Prepend(s))
+                {
+                    bool self = t == s;
+                    if (self) t.position = pos; else t.position += delta;
+                    var tr = CritterMath.Wrap180(t.rotation);
+                    for (int i = 0; i < 3; i++) if (!Mathf.Approximately(rot[i], oldRot[i])) tr[i] = rot[i];
+                    t.rotation = tr;
+                    if (uniChanged) t.scale *= uni / old.scale.x;
+                    else
+                    {
+                        var ts = t.scale;
+                        for (int i = 0; i < 3; i++) if (!Mathf.Approximately(scl[i], old.scale[i])) ts[i] = scl[i];
+                        t.scale = ts;
+                    }
+                    if (round != old.roundness && ShapeLibrary.UsesRoundness(t.type)) t.roundness = round;
+                    if (thick != old.thickness && ShapeLibrary.UsesThickness(t.type)) t.thickness = thick;
+                    if (taper != old.taper && ShapeLibrary.UsesTaper(t.type)) t.taper = taper;
+                    if (angle != old.angle && ShapeLibrary.UsesAngle(t.type)) t.angle = angle;
+                    if (count != old.count && ShapeLibrary.UsesCount(t.type)) t.count = count;
+                    if (blend != old.blend) t.blend = blend;
+                    if (k != old.blendRadius) t.blendRadius = k;
+                    if (bend != old.bend) t.bend = bend;
+                    if (bendDir != old.bendDirection) t.bendDirection = bendDir;
+                    var tt = t.topTaper;
+                    if (!Mathf.Approximately(topW, 1f - old.topTaper.x)) tt.x = 1f - topW;
+                    if (!Mathf.Approximately(topD, 1f - old.topTaper.y)) tt.y = 1f - topD;
+                    t.topTaper = tt;
+                }
+                foreach (var t in others.Prepend(s)) Sync(t);
                 Changed(Dragging);
             }
-            ColorField("colour", s.color, "shape colour", c => { s.color = c; Sync(s); });
+            ColorField("colour", s.color, "shape colour", c => { foreach (var t in others.Prepend(s)) { t.color = c; Sync(t); } });
             Ui.Note(blend == BlendMode.SmoothUnion ? "Clay melts into the shapes above it." :
                     blend == BlendMode.HardUnion ? "Hard keeps its own edges." :
                     blend == BlendMode.Subtract ? "A cutter: carves the shapes above it." : "Keep: only the overlap with the shapes above it stays.");
@@ -415,7 +489,7 @@ namespace CritterCrafter.App
             GUILayout.EndHorizontal();
         }
 
-        static readonly string[] EyeStyleNames = { "round", "slit", "goat", "cartoon", "bug", "almond" };
+        static readonly string[] EyeStyleNames = { "round", "slit", "goat", "cartoon", "bug", "almond", "serious", "angry", "anime", "anime star" };
 
         void DrawEyeInspector(EyeNode e)
         {
@@ -431,11 +505,15 @@ namespace CritterCrafter.App
             float pupilSize = Ui.Slider("pupil size", e.pupilSize, 0.05f, 0.95f);
             bool lid = Ui.Toggle("eyelid (blinks)", e.hasLid);
             float open = e.hasLid ? Ui.Slider("lid open", e.lidOpenAngle, 0f, 90f) : e.lidOpenAngle;
+            float tilt = e.hasLid ? Ui.Slider("lid slant", e.lidTilt, -45f, 45f) : e.lidTilt;
+            if (e.hasLid) Ui.Note("Slant: positive lowers the inner corner (angry), negative raises it (sad).");
             if (GUI.changed)
             {
                 Record("edit eye");
+                bool styleChanged = style != e.style;
                 e.name = name; e.position = pos; e.rotation = rot; e.size = size; e.style = style;
-                e.irisSize = irisSize; e.pupilSize = pupilSize; e.hasLid = lid; e.lidOpenAngle = open;
+                e.irisSize = irisSize; e.pupilSize = pupilSize; e.hasLid = lid; e.lidOpenAngle = open; e.lidTilt = tilt;
+                if (styleChanged) CritterOps.ApplyEyeStyleDefaults(e);
                 Sync(e);
                 Changed(Dragging);
             }
@@ -445,12 +523,48 @@ namespace CritterCrafter.App
             if (e.hasLid) ColorField("lid", e.lidColor, "eye colour", c => { e.lidColor = c; Sync(e); });
         }
 
+        static readonly string[] MouthStyleNames = ((MouthStyle[])Enum.GetValues(typeof(MouthStyle))).Select(x => x.ToString().ToLowerInvariant()).ToArray();
+
+        void DrawMouthInspector(MouthNode m)
+        {
+            Ui.Section("mouth: " + m.name);
+            Ui.Note("This is the mouth at rest. Talking, screaming and grinning are posed in the animate step.");
+            GUI.changed = false;
+            string name = Ui.Text("name", m.name);
+            var pos = Ui.Vec3("position", m.position);
+            var rot = Ui.Vec3("faces", CritterMath.Wrap180(m.rotation));
+            float size = Ui.LogSlider("width", m.size, 0.02f, 2f);
+            GUILayout.Label("style", Ui.Label);
+            var style = (MouthStyle)Ui.ChoiceRows((int)m.style, MouthStyleNames, 4);
+            float open = Ui.Slider("open", m.open, 0f, 1f);
+            float wide = Ui.Slider("wide", m.wide, -1f, 1f);
+            float smile = Ui.Slider("smile", m.smile, -1f, 1f);
+            float round = Ui.Slider("round (oo)", m.round, 0f, 1f);
+            float lip = Ui.Slider("lip thickness", m.lipThickness, 0.01f, 0.4f);
+            bool teeth = Ui.Toggle("teeth", m.teeth);
+            bool tongue = Ui.Toggle("tongue", m.tongue);
+            if (GUI.changed)
+            {
+                Record("edit mouth");
+                bool styleChanged = style != m.style;
+                m.name = name; m.position = pos; m.rotation = rot; m.size = size; m.style = style;
+                m.open = open; m.wide = wide; m.smile = smile; m.round = round; m.lipThickness = lip; m.teeth = teeth; m.tongue = tongue;
+                if (styleChanged) MouthMesher.ApplyStyleDefaults(m);
+                Changed(Dragging);
+            }
+            ColorField("lips", m.lipColor, "mouth colour", c => m.lipColor = c);
+            ColorField("inside", m.insideColor, "mouth colour", c => m.insideColor = c);
+            if (m.teeth) ColorField("teeth", m.teethColor, "mouth colour", c => m.teethColor = c);
+            if (m.tongue) ColorField("tongue", m.tongueColor, "mouth colour", c => m.tongueColor = c);
+        }
+
         // ------------------------------------------------------------------ view
 
         void BuildView()
         {
             var e = Event.current;
             GizmoModeBar();
+            if (_airDraw && DrawStrokeInView(e)) return;
             if (_placing != null)
             {
                 bool hasHit = RaycastCreature(e.mousePosition, out var hit);
@@ -509,7 +623,21 @@ namespace CritterCrafter.App
             }
 
             // transform gizmo
-            if (eye != null)
+            var mouth = SelectedMouth;
+            if (mouth != null)
+            {
+                var xfm = new Xform(mouth.position, mouth.rotation, Vector3.one);
+                _vp.WorldLine(xfm.TransformPoint(new Vector3(-mouth.size * 0.5f, 0, 0)), xfm.TransformPoint(new Vector3(mouth.size * 0.5f, 0, 0)), 2f, Ui.Clay);
+                var p = mouth.position; var q = CritterMath.Euler(mouth.rotation); var sc = Vector3.one * mouth.size;
+                if (_gizmo.Do(_vp, _gizmoMode, ref p, ref q, ref sc))
+                {
+                    Record("move mouth");
+                    mouth.position = p; mouth.rotation = CritterMath.ToEuler(q);
+                    if (sc != Vector3.one * mouth.size) mouth.size = Mathf.Clamp(sc.x != mouth.size ? sc.x : sc.y != mouth.size ? sc.y : sc.z, 0.01f, 2f);
+                    Changed(true);
+                }
+            }
+            else if (eye != null)
             {
                 var p = eye.position; var q = CritterMath.Euler(eye.rotation); var sc = Vector3.one * eye.size;
                 var mode = _gizmoMode;
@@ -517,7 +645,7 @@ namespace CritterCrafter.App
                 {
                     Record("move eye");
                     eye.position = p; eye.rotation = CritterMath.ToEuler(q);
-                    if (mode == Gizmo.Mode.Scale) eye.size = Mathf.Clamp(sc.x != eye.size ? sc.x : sc.y != eye.size ? sc.y : sc.z, 0.01f, 1f);
+                    if (sc != Vector3.one * eye.size) eye.size = Mathf.Clamp(sc.x != eye.size ? sc.x : sc.y != eye.size ? sc.y : sc.z, 0.01f, 1f);
                     Sync(eye);
                     Changed(true);
                 }
@@ -536,25 +664,82 @@ namespace CritterCrafter.App
                 }
             }
             if (_gizmo.Dragging || e.type == EventType.Used) return;
+            if (BoxSelectInView(e)) return;
 
             // click to select
             if (LeftDownInView(e))
             {
                 if (RaycastCreature(e.mousePosition, out var hit))
                 {
-                    if (hit.partId >= CritterModel.EyePartOffset) SelectEye(hit.partId - CritterModel.EyePartOffset);
+                    if (hit.partId >= CritterModel.MouthPartOffset) SelectMouth(hit.partId - CritterModel.MouthPartOffset);
+                    else if (hit.partId >= CritterModel.EyePartOffset) SelectEye(hit.partId - CritterModel.EyePartOffset);
                     else SelectShape(hit.partId, e.shift || e.control || e.command);
                 }
-                else { selShapes.Clear(); selEye = -1; selSpline = -1; }
+                else { selShapes.Clear(); selEye = -1; selSpline = -1; selMouth = -1; }
                 e.Use();
             }
         }
 
-        /// <summary>Move / rotate / scale switch in the corner of the view.</summary>
+        /// <summary>Move / rotate / scale / all-at-once switch in the corner of the view.</summary>
         void GizmoModeBar()
         {
-            if (_placing != null) return;
-            _gizmoMode = (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 220, 26), (int)_gizmoMode, "move", "rotate", "scale");
+            if (_placing != null || _airDraw) return;
+            _gizmoMode = (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 290, 26), (int)_gizmoMode, "move", "rotate", "scale", "all");
+            _boxSelect = Ui.ToggleAt(new Rect(_vp.Area.x + 308, _vp.Area.y + 10, 96, 26), _boxSelect, "box select");
+        }
+
+        // ------------------------------------------------------------------ box selection
+
+        bool _boxSelect, _boxing, _boxAdd;
+        Vector2 _boxStart;
+
+        Rect BoxRect(Vector2 to) => Rect.MinMaxRect(Mathf.Min(_boxStart.x, to.x), Mathf.Min(_boxStart.y, to.y), Mathf.Max(_boxStart.x, to.x), Mathf.Max(_boxStart.y, to.y));
+
+        /// <summary>
+        /// Drag a rectangle to select every part whose middle falls inside it: from empty space at any time,
+        /// or from anywhere with the box select tool (B). Shift or Ctrl adds to the selection.
+        /// Returns true while it is handling the mouse.
+        /// </summary>
+        bool BoxSelectInView(Event e)
+        {
+            if (!_boxing)
+            {
+                if (!LeftDownInView(e) || (!_boxSelect && RaycastCreature(e.mousePosition, out _))) return false;
+                _boxing = true; _boxStart = e.mousePosition; _boxAdd = e.shift || e.control || e.command;
+                e.Use();
+                return true;
+            }
+            var r = BoxRect(e.mousePosition);
+            if (e.type == EventType.Repaint)
+            {
+                Ui.Rect(r, new Color(Ui.Clay.r, Ui.Clay.g, Ui.Clay.b, 0.12f));
+                Ui.Outline(r, Ui.Clay);
+                foreach (var id in CritterOps.ShapesInRect(M, p => _vp.ToGui(p), r))
+                    if (!selShapes.Contains(id)) DrawShapeBox(M.FindShape(id), Ui.ClayDeep);
+            }
+            else if (e.type == EventType.MouseDrag) e.Use();
+            else if (e.type == EventType.MouseUp && e.button == 0)
+            {
+                _boxing = false;
+                e.Use();
+                if (r.width < 4f && r.height < 4f)
+                {
+                    // a click, not a drag: pick what is under the mouse, or clear the selection
+                    if (RaycastCreature(e.mousePosition, out var hit))
+                    {
+                        if (hit.partId >= CritterModel.MouthPartOffset) SelectMouth(hit.partId - CritterModel.MouthPartOffset);
+                        else if (hit.partId >= CritterModel.EyePartOffset) SelectEye(hit.partId - CritterModel.EyePartOffset);
+                        else SelectShape(hit.partId, _boxAdd);
+                    }
+                    else if (!_boxAdd) { selShapes.Clear(); selEye = -1; selSpline = -1; selMouth = -1; }
+                    return true;
+                }
+                var ids = CritterOps.ShapesInRect(M, p => _vp.ToGui(p), r);
+                if (!_boxAdd) selShapes.Clear();
+                foreach (var id in ids) if (!selShapes.Contains(id)) selShapes.Add(id);
+                selEye = -1; selSpline = -1; selMouth = -1;
+            }
+            return true;
         }
 
         void DrawShapeBox(ShapeNode s, Color c)

@@ -40,6 +40,8 @@ namespace CritterCrafter.App
             GUILayout.EndHorizontal();
             if (_lastExportPath != null) Ui.Note("Last export: " + _lastExportPath);
 
+            DrawGifSettings();
+
             Ui.Section("your file");
             Ui.Note("Creatures are saved as .critter files (plain JSON) in your Critter Crafter folder. " +
                     "The Unity tool opens them too, so you can move a creature into a Unity project and keep editing it there.");
@@ -275,7 +277,7 @@ namespace CritterCrafter.App
         const int Size = 96;
         static readonly Dictionary<string, Texture2D> Cache = new Dictionary<string, Texture2D>();
         static int _frame = -1, _budget;
-        static readonly Color Ink = new Color32(58, 42, 32, 255);
+        static Color Ink => Ui.Dark ? new Color32(236, 226, 212, 255) : new Color32(58, 42, 32, 255);
 
         public static Texture2D For(ShapeLibrary.Entry entry) => Get("shape:" + entry.name, () =>
         {
@@ -289,9 +291,11 @@ namespace CritterCrafter.App
         });
 
         public static Texture2D ForEye(EyeStyle style) => Get("eye:" + style, () => IconRaster.Eye(style, Ink, Size));
+        public static Texture2D ForMouth(MouthStyle style) => Get("mouth:" + style, () => IconRaster.Mouth(style, Ink, Size));
 
         static Texture2D Get(string key, Func<Color[]> render)
         {
+            key = (Ui.Dark ? "d:" : "l:") + key;
             if (Cache.TryGetValue(key, out var t)) return t;
             if (Event.current == null || Event.current.type != EventType.Repaint) return null;
             if (_frame != Time.frameCount) { _frame = Time.frameCount; _budget = 4; }

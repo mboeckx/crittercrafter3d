@@ -128,6 +128,11 @@ namespace CritterCrafter
         Color BaseColor(CritterModel model, int t)
         {
             int part = _part[t];
+            if (part >= CritterModel.MouthPartOffset)
+            {
+                var mo = model.FindMouth(part - CritterModel.MouthPartOffset);
+                return mo != null ? MouthMesher.Shade(mo, _role[t]) : Color.magenta;
+            }
             if (part >= CritterModel.EyePartOffset)
             {
                 var e = model.FindEye(part - CritterModel.EyePartOffset);
@@ -145,31 +150,91 @@ namespace CritterCrafter
             return s != null ? s.color : Color.gray;
         }
 
+        /// <summary>A dab resolved to world space for one bake.</summary>
+        struct Placed
+        {
+            public Vector3 center, normal, axis, side, end;
+            public bool valid, oriented;
+        }
+
+        static Placed Place(CritterModel model, in PaintDab d)
+        {
+            var pl = new Placed();
+            if (d.anchorPartId < 0 && d.IsFill) { pl.valid = true; return pl; }
+            if (!model.TryGetPartXform(d.anchorPartId, out var xf)) return pl;
+            pl.valid = true;
+            pl.center = xf.TransformPoint(d.localPos);
+            if (d.kind == PaintKind.Gradient) pl.end = xf.TransformPoint(d.localEnd);
+            if (d.shape != BrushShape.Round && d.localNormal.sqrMagnitude > 1e-8f)
+            {
+                var n = CritterMath.Normalize(xf.TransformDirection(d.localNormal));
+                var ax = d.localAxis.sqrMagnitude > 1e-8f ? xf.TransformDirection(d.localAxis) : Vector3.up;
+                ax -= n * Vector3.Dot(ax, n);
+                if (ax.sqrMagnitude < 1e-8f) { ax = Math.Abs(n.y) < 0.9f ? Vector3.up : Vector3.right; ax -= n * Vector3.Dot(ax, n); }
+                pl.normal = n; pl.axis = CritterMath.Normalize(ax); pl.side = Vector3.Cross(n, pl.axis);
+                pl.oriented = true;
+            }
+            return pl;
+        }
+
+        /// <summary>Index of the newest fill or gradient per texel is found from this list (oldest first).</summary>
+        static List<int> Fills(List<PaintDab> dabs)
+        {
+            var fills = new List<int>();
+            for (int i = 0; i < dabs.Count; i++) if (dabs[i].IsFill) fills.Add(i);
+            return fills;
+        }
+
+        /// <summary>Colour of a texel under all brush strokes: the part colour, or the newest fill or gradient on it.</summary>
+        Color Under(CritterModel model, int t, List<PaintDab> dabs, List<int> fills, Placed[] placed, out int after)
+        {
+            var col = BaseColor(model, t);
+            after = -1;
+            for (int f = fills.Count - 1; f >= 0; f--)
+            {
+                var fd = dabs[fills[f]];
+                if (fd.filterPartId >= 0 && fd.filterPartId != _part[t]) continue;
+                if (!placed[fills[f]].valid) continue;
+                var c = fd.kind == PaintKind.Gradient ? GradientColor(fd, placed[fills[f]], _pos[t]) : fd.color;
+                col = Color.Lerp(col, c, c.a); col.a = 1f; after = fills[f]; break;
+            }
+            return col;
+        }
+
+        static Color GradientColor(in PaintDab d, in Placed pl, Vector3 p)
+        {
+            var ab = pl.end - pl.center;
+            float len2 = Math.Max(Vector3.Dot(ab, ab), 1e-10f), t;
+            switch (d.gradientForm)
+            {
+                case GradientForm.Radial: t = CritterMath.Length(p - pl.center) / (float)Math.Sqrt(len2); break;
+                case GradientForm.Mirrored: t = Math.Abs(Vector3.Dot(p - pl.center, ab) / len2); break;
+                default: t = Vector3.Dot(p - pl.center, ab) / len2; break;
+            }
+            t = CritterMath.Clamp(t, 0f, 1f);
+            t = t * t * (3f - 2f * t); // eased, so the ends don't show a hard crease
+            return Color.Lerp(d.color, d.color2, t);
+        }
+
         /// <summary>Recomputes every texel from part colours and all paint dabs, then pads chart borders.</summary>
         public void BakeAll(CritterModel model)
         {
             var dabs = model.paint.dabs;
-            var world = new Vector3[dabs.Count];
-            var valid = new bool[dabs.Count];
-            var fills = new List<int>();
+            var placed = new Placed[dabs.Count];
+            var fills = Fills(dabs);
             float maxR = 0f;
             for (int i = 0; i < dabs.Count; i++)
             {
-                if (dabs[i].IsFill) { fills.Add(i); continue; }
-                if (model.TryGetPartXform(dabs[i].anchorPartId, out var xf))
-                {
-                    world[i] = xf.TransformPoint(dabs[i].localPos);
-                    valid[i] = true;
-                    maxR = Math.Max(maxR, dabs[i].radius);
-                }
+                placed[i] = Place(model, dabs[i]);
+                if (!dabs[i].IsFill && placed[i].valid) maxR = Math.Max(maxR, dabs[i].Reach);
             }
             // spatial grid of dabs (chronological order kept inside each cell list)
             float cell = Math.Max(maxR, _cell);
             var grid = new Dictionary<long, List<int>>();
             for (int i = 0; i < dabs.Count; i++)
             {
-                if (!valid[i]) continue;
-                var p = world[i];
+                if (dabs[i].IsFill || !placed[i].valid) continue;
+                var p = placed[i].center;
                 int cx = (int)Math.Floor(p.x / cell), cy = (int)Math.Floor(p.y / cell), cz = (int)Math.Floor(p.z / cell);
                 long k = Key(cx, cy, cz);
                 if (!grid.TryGetValue(k, out var l)) grid[k] = l = new List<int>();
@@ -179,14 +244,8 @@ namespace CritterCrafter
             Parallel.For(0, size * size, () => new List<int>(), (t, st, scratch) =>
             {
                 if (!_covered[t]) { _raw[t] = new Color(0, 0, 0, 0); return scratch; }
-                var col = BaseColor(model, t);
-                int after = -1;
-                for (int f = fills.Count - 1; f >= 0; f--)
-                {
-                    var fd = dabs[fills[f]];
-                    if (fd.filterPartId >= 0 && fd.filterPartId != _part[t]) continue;
-                    col = Color.Lerp(col, fd.color, fd.color.a); after = fills[f]; break;
-                }
+                var under = Under(model, t, dabs, fills, placed, out int after);
+                var col = under;
                 if (grid.Count > 0)
                 {
                     var p = _pos[t];
@@ -199,7 +258,7 @@ namespace CritterCrafter
                     if (scratch.Count > 0)
                     {
                         scratch.Sort();
-                        foreach (var i in scratch) if (i > after) col = Blend(col, dabs[i], world[i], p, _part[t]);
+                        foreach (var i in scratch) if (i > after) col = Blend(col, under, dabs[i], placed[i], p, _part[t]);
                     }
                 }
                 col.a = 1f;
@@ -220,17 +279,107 @@ namespace CritterCrafter
             Dilate(r.xMin, r.yMin, r.xMax - 1, r.yMax - 1, 4);
         }
 
-        static Color Blend(Color col, in PaintDab d, Vector3 center, Vector3 p, int part)
+        /// <summary>How strongly a brush dab covers point p (0..1), from its shape, size and hardness.</summary>
+        static float Coverage(in PaintDab d, in Placed pl, Vector3 p)
+        {
+            var off = p - pl.center;
+            float r = Math.Max(d.radius, 1e-6f);
+            float t;
+            if (!pl.oriented)
+            {
+                t = CritterMath.Length(off) / r;
+                if (d.shape == BrushShape.Spray && t < 1f) return Speckle(d, p, t);
+            }
+            else
+            {
+                float u = Vector3.Dot(off, pl.axis) / r, v = Vector3.Dot(off, pl.side) / r, w = Vector3.Dot(off, pl.normal) / r;
+                if (Math.Abs(w) >= 1f) return 0f;
+                switch (d.shape)
+                {
+                    case BrushShape.Square: t = Math.Max(Math.Abs(u), Math.Abs(v)); break;
+                    case BrushShape.Flat: t = (float)Math.Sqrt(u * u + v * v / 0.09f); break; // a flat nib, 30% as wide as it is long
+                    case BrushShape.Star:
+                    {
+                        float rr = (float)Math.Sqrt(u * u + v * v);
+                        float ang = (float)Math.Atan2(v, u);
+                        // five points: the edge swings between an inner and an outer radius
+                        float k = (float)Math.Abs(Math.Cos(2.5 * ang));
+                        float edge = 0.42f + 0.58f * k * k * k;
+                        t = rr / edge;
+                        break;
+                    }
+                    case BrushShape.Spray:
+                        t = (float)Math.Sqrt(u * u + v * v + w * w);
+                        return t < 1f ? Speckle(d, p, t) : 0f;
+                    default: t = (float)Math.Sqrt(u * u + v * v + w * w); break;
+                }
+            }
+            if (t >= 1f) return 0f;
+            float h = CritterMath.Clamp(d.hardness, 0f, 0.999f);
+            return t <= h ? 1f : CritterMath.Falloff((t - h) / (1f - h));
+        }
+
+        /// <summary>Spray: scattered round specks, denser towards the middle, harder brushes spray more.</summary>
+        static float Speckle(in PaintDab d, Vector3 p, float t)
+        {
+            float grain = Math.Max(d.radius * 0.09f, 1e-5f);
+            int gx = (int)Math.Floor(p.x / grain), gy = (int)Math.Floor(p.y / grain), gz = (int)Math.Floor(p.z / grain);
+            // each grain cell holds one speck at a random spot with a random size
+            float best = 0f;
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        uint hsh = Hash(gx + dx, gy + dy, gz + dz, d.seed);
+                        float keep = (hsh & 1023) / 1023f;
+                        float density = (0.25f + 0.5f * d.hardness) * (1f - t * t);
+                        if (keep > density) continue;
+                        var c = new Vector3(gx + dx + ((hsh >> 10) & 255) / 255f, gy + dy + ((hsh >> 18) & 255) / 255f, gz + dz + ((hsh >> 26) & 63) / 63f) * grain;
+                        float rad = grain * (0.35f + 0.4f * (((hsh >> 4) & 63) / 63f));
+                        float q = CritterMath.Length(p - c) / rad;
+                        if (q < 1f) best = Math.Max(best, q < 0.7f ? 1f : (1f - q) / 0.3f);
+                    }
+            return best;
+        }
+
+        static uint Hash(int x, int y, int z, int seed)
+        {
+            unchecked
+            {
+                uint h = (uint)x * 73856093u ^ (uint)y * 19349663u ^ (uint)z * 83492791u ^ (uint)seed * 2654435761u;
+                h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+                return h;
+            }
+        }
+
+        static float ChannelDistance(Color a, Color b) =>
+            Math.Max(Math.Abs(a.r - b.r), Math.Max(Math.Abs(a.g - b.g), Math.Abs(a.b - b.b)));
+
+        /// <summary>
+        /// How far a texel's colour is from the colour a limited brush looks for. For the eraser, soft edges
+        /// of the strokes (a blend of that colour and the colour underneath) count as that colour too, so
+        /// erasing one colour leaves no fringe.
+        /// </summary>
+        static float MatchDistance(Color col, Color under, in PaintDab d)
+        {
+            if (d.kind != PaintKind.Erase) return ChannelDistance(col, d.matchColor);
+            var seg = new Vector3(d.matchColor.r - under.r, d.matchColor.g - under.g, d.matchColor.b - under.b);
+            var off = new Vector3(col.r - under.r, col.g - under.g, col.b - under.b);
+            float k = CritterMath.Clamp(Vector3.Dot(off, seg) / Math.Max(Vector3.Dot(seg, seg), 1e-8f), 0f, 1f);
+            var near = new Color(under.r + seg.x * k, under.g + seg.y * k, under.b + seg.z * k, 1f);
+            return ChannelDistance(col, near);
+        }
+
+        /// <summary>One brush dab over a texel. under = the colour below all brush strokes (what the eraser brings back).</summary>
+        static Color Blend(Color col, Color under, in PaintDab d, in Placed pl, Vector3 p, int part)
         {
             if (d.filterPartId >= 0 && d.filterPartId != part) return col;
-            float dist = CritterMath.Length(p - center);
-            if (dist >= d.radius) return col;
-            float t = dist / Math.Max(d.radius, 1e-6f);
-            float h = CritterMath.Clamp(d.hardness, 0f, 0.999f);
-            float a = t <= h ? 1f : CritterMath.Falloff((t - h) / (1f - h));
-            a *= d.color.a;
+            if (CritterMath.Length(p - pl.center) >= d.Reach) return col;
+            if (d.matchTolerance > 0f && MatchDistance(col, under, d) > d.matchTolerance) return col;
+            float a = Coverage(d, pl, p) * d.color.a;
             if (a <= 0f) return col;
-            return new Color(col.r + (d.color.r - col.r) * a, col.g + (d.color.g - col.g) * a, col.b + (d.color.b - col.b) * a, 1f);
+            var target = d.kind == PaintKind.Erase ? under : d.color;
+            return new Color(col.r + (target.r - col.r) * a, col.g + (target.g - col.g) * a, col.b + (target.b - col.b) * a, 1f);
         }
 
         /// <summary>Applies one new dab incrementally. Returns the dirty texel rectangle (or false if nothing changed).</summary>
@@ -238,9 +387,17 @@ namespace CritterCrafter
         {
             dirty = default;
             if (dab.IsFill) { BakeAll(model); dirty = new RectInt(0, 0, size, size); return true; }
-            if (!model.TryGetPartXform(dab.anchorPartId, out var xf)) return false;
-            var c = xf.TransformPoint(dab.localPos);
-            int r = (int)Math.Ceiling(dab.radius / _cell);
+            var pl = Place(model, dab);
+            if (!pl.valid) return false;
+            var c = pl.center;
+            int r = (int)Math.Ceiling(dab.Reach / _cell);
+            // the eraser needs the colour under the strokes, which comes from fills and gradients
+            List<PaintDab> dabs = null; List<int> fills = null; Placed[] placed = null;
+            if (dab.kind == PaintKind.Erase)
+            {
+                dabs = model.paint.dabs; fills = Fills(dabs); placed = new Placed[dabs.Count];
+                foreach (var f in fills) placed[f] = Place(model, dabs[f]);
+            }
             int cx = (int)Math.Floor(c.x / _cell), cy = (int)Math.Floor(c.y / _cell), cz = (int)Math.Floor(c.z / _cell);
             bool styled = model.style != null && model.style.AffectsTexture;
             if (styled) EnsureCharts();
@@ -255,7 +412,8 @@ namespace CritterCrafter
                         foreach (var t in list)
                         {
                             var before = _raw[t];
-                            var after = Blend(before, dab, c, _pos[t], _part[t]);
+                            var under = dabs != null ? Under(model, t, dabs, fills, placed, out _) : before;
+                            var after = Blend(before, under, dab, pl, _pos[t], _part[t]);
                             if (after == before) continue;
                             _raw[t] = after;
                             int x = t % size, y = t / size, key = styled ? _chart[t] : 0;
@@ -312,6 +470,28 @@ namespace CritterCrafter
                 if (updates.Count == 0) break;
                 foreach (var u in updates) { pixels[u.Key] = u.Value; filled.Add(u.Key); }
             }
+        }
+
+        /// <summary>The clean painted colour nearest to a point on a part (for colour pickers).</summary>
+        public bool TrySample(Vector3 point, int partId, out Color color)
+        {
+            color = default;
+            int cx = (int)Math.Floor(point.x / _cell), cy = (int)Math.Floor(point.y / _cell), cz = (int)Math.Floor(point.z / _cell);
+            float best = float.MaxValue;
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dy = -1; dy <= 1; dy++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (!_buckets.TryGetValue(Key(cx + dx, cy + dy, cz + dz), out var list)) continue;
+                        foreach (var t in list)
+                        {
+                            if (_part[t] != partId && partId >= 0) continue;
+                            float d = (_pos[t] - point).sqrMagnitude;
+                            if (d < best) { best = d; color = _raw[t]; }
+                        }
+                    }
+            color.a = 1f;
+            return best < float.MaxValue;
         }
 
         public Color32[] ToColor32()

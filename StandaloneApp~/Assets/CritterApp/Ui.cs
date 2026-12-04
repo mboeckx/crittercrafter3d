@@ -12,28 +12,49 @@ namespace CritterCrafter.App
     /// </summary>
     public static class Ui
     {
-        // ---- palette
-        public static readonly Color Clay = new Color32(200, 100, 60, 255);
-        public static readonly Color ClayDeep = new Color32(160, 74, 40, 255);
-        public static readonly Color ClaySoft = new Color(0.78f, 0.39f, 0.24f, 0.16f);
-        public static readonly Color Ink = new Color32(43, 38, 34, 255);
-        public static readonly Color Muted = new Color32(122, 113, 104, 255);
-        public static readonly Color Rule = new Color32(207, 199, 187, 255);
-        public static readonly Color Paper = new Color32(238, 233, 225, 255);
-        public static readonly Color Panel = new Color32(244, 240, 233, 255);
-        public static readonly Color Tile = new Color32(228, 221, 210, 255);
-        public static readonly Color TileHover = new Color32(218, 209, 196, 255);
-        public static readonly Color Key = new Color32(222, 215, 204, 255);
-        public static readonly Color KeyEdge = new Color32(178, 168, 154, 255);
-        public static readonly Color Warn = new Color32(214, 120, 64, 255);
-        public static readonly Color Cut = new Color32(196, 82, 72, 255);
-        public static readonly Color Keep = new Color32(98, 140, 170, 255);
+        // ---- palette (light: warm paper; dark: warm charcoal; the clay accent stays)
+        /// <summary>Dark mode. Change it with <see cref="SetDark"/> so the styles are rebuilt.</summary>
+        public static bool Dark { get; private set; }
+        public static void SetDark(bool dark)
+        {
+            if (dark == Dark && _button != null) return;
+            Dark = dark;
+            _button = null;   // Ensure() rebuilds every style with the new colours
+        }
+        static Color L(byte r, byte g, byte b) => new Color32(r, g, b, 255);
+        public static Color Clay => L(200, 100, 60);
+        public static Color ClayDeep => L(160, 74, 40);
+        public static Color ClaySoft => Dark ? new Color(0.84f, 0.45f, 0.29f, 0.24f) : new Color(0.78f, 0.39f, 0.24f, 0.16f);
+        public static Color Ink => Dark ? L(226, 218, 206) : L(43, 38, 34);
+        public static Color Muted => Dark ? L(150, 142, 131) : L(122, 113, 104);
+        public static Color Rule => Dark ? L(70, 65, 59) : L(207, 199, 187);
+        public static Color Paper => Dark ? L(38, 35, 32) : L(238, 233, 225);
+        public static Color Panel => Dark ? L(46, 43, 39) : L(244, 240, 233);
+        public static Color Tile => Dark ? L(56, 52, 47) : L(228, 221, 210);
+        public static Color TileHover => Dark ? L(68, 63, 57) : L(218, 209, 196);
+        public static Color Key => Dark ? L(66, 61, 55) : L(222, 215, 204);
+        public static Color KeyEdge => Dark ? L(28, 26, 24) : L(178, 168, 154);
+        /// <summary>Inside of text fields and tick boxes.</summary>
+        public static Color FieldBg => Dark ? L(32, 30, 27) : Color.white;
+        /// <summary>Slider track line.</summary>
+        public static Color Track => Dark ? L(98, 91, 83) : L(178, 168, 154);
+        /// <summary>Background of the 3D view and its floor grid.</summary>
+        public static Color ViewBg => Dark ? L(30, 28, 26) : L(226, 220, 210);
+        public static Color GridLine => Dark ? L(58, 54, 50) : L(196, 187, 174);
+        public static Color Warn => L(214, 120, 64);
+        public static Color Cut => L(196, 82, 72);
+        public static Color Keep => Dark ? L(120, 165, 196) : L(98, 140, 170);
         // gizmo axes: muted, so they sit with the palette but stay readable
-        public static readonly Color AxisX = new Color32(203, 84, 70, 255);
-        public static readonly Color AxisY = new Color32(112, 160, 82, 255);
-        public static readonly Color AxisZ = new Color32(74, 122, 186, 255);
+        public static Color AxisX => Dark ? L(222, 100, 84) : L(203, 84, 70);
+        public static Color AxisY => Dark ? L(132, 182, 98) : L(112, 160, 82);
+        public static Color AxisZ => Dark ? L(96, 146, 214) : L(74, 122, 186);
 
+        /// <summary>Scale in use this frame: the chosen one, made smaller if the window can't fit the layout.</summary>
         public static float Scale = 1f;
+        /// <summary>Scale the user picked (saved between runs).</summary>
+        public static float UserScale = 1f;
+        /// <summary>Smallest window, in logical pixels, the layout needs (panel, view and top bar).</summary>
+        public const float MinLogicalWidth = 1000f, MinLogicalHeight = 600f;
         public const float LabelWidth = 112f;
 
         static Texture2D _white, _dot, _ring;
@@ -60,7 +81,14 @@ namespace CritterCrafter.App
         {
             Ensure();
             _field_n = 0;
+            // Never scale so far that the layout runs off the window (that used to push the ui-size
+            // button off screen, locking you out); below 1x only if the window itself is that small.
+            float fit = Mathf.Min(Screen.width / MinLogicalWidth, Screen.height / MinLogicalHeight);
+            Scale = Mathf.Max(Mathf.Min(1f, UserScale), Mathf.Min(UserScale, fit));
             GUI.matrix = Matrix4x4.Scale(new Vector3(Scale, Scale, 1f));
+            var o = GUIUtility.GUIToScreenPoint(Vector2.zero);
+            float k = Mathf.Max(1e-4f, GUIUtility.GUIToScreenPoint(Vector2.right).x - o.x);
+            _frameOrigin = o / k;
             GUI.skin.settings.cursorColor = Ink;
             GUI.skin.settings.selectionColor = new Color(Clay.r, Clay.g, Clay.b, 0.35f);
         }
@@ -100,8 +128,8 @@ namespace CritterCrafter.App
             _primary.fontStyle = FontStyle.Bold;
 
             _field = Style(13, Ink);
-            _field.normal.background = Tex(3, 3, (x, y) => x == 1 && y == 1 ? Color.white : KeyEdge);
-            _field.focused.background = Tex(3, 3, (x, y) => x == 1 && y == 1 ? Color.white : Clay);
+            _field.normal.background = Tex(3, 3, (x, y) => x == 1 && y == 1 ? FieldBg : KeyEdge);
+            _field.focused.background = Tex(3, 3, (x, y) => x == 1 && y == 1 ? FieldBg : Clay);
             _field.hover.background = _field.normal.background;
             _field.focused.textColor = _field.hover.textColor = Ink;
             _field.border = new RectOffset(1, 1, 1, 1);
@@ -113,7 +141,7 @@ namespace CritterCrafter.App
             _window.normal.background = _window.onNormal.background = Tex(3, 3, (x, y) => x == 1 && y == 1 ? Panel : KeyEdge);
 
             _track = new GUIStyle { fixedHeight = 16, margin = new RectOffset(4, 4, 4, 4) };
-            _track.normal.background = Tex(1, 5, (x, y) => y == 2 ? KeyEdge : Color.clear);
+            _track.normal.background = Tex(1, 5, (x, y) => y == 2 ? Track : Color.clear);
             _track.border = new RectOffset(0, 0, 0, 0);
             _thumb = new GUIStyle { fixedWidth = 12, fixedHeight = 16 };
             _thumb.normal.background = Tex(12, 16, (x, y) =>
@@ -188,11 +216,29 @@ namespace CritterCrafter.App
             if (len < 0.01f) return;
             var m = GUI.matrix;
             float ang = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
-            GUIUtility.RotateAroundPivot(ang, a);
+            // GUIUtility.RotateAroundPivot treats the pivot as unscaled screen pixels, which puts lines in the
+            // wrong place once the UI is scaled. Rotate inside the current matrix instead, around the pivot
+            // in unclipped (but still scaled) GUI space.
+            var u = a + ClipOffset();
+            GUI.matrix = m * Matrix4x4.TRS(u, Quaternion.Euler(0, 0, ang), Vector3.one) * Matrix4x4.TRS(-u, Quaternion.identity, Vector3.one);
             var old = GUI.color; GUI.color = c;
             GUI.DrawTexture(new Rect(a.x, a.y - width * 0.5f, len, width), _white);
             GUI.color = old;
             GUI.matrix = m;
+        }
+
+        static Vector2 _frameOrigin;
+
+        /// <summary>
+        /// Offset of the current group or area from the window, in logical (unscaled) pixels. Measured with
+        /// GUIToScreenPoint, against the same measurement made at the top of the frame (outside every group),
+        /// so it works whether or not that call includes the GUI matrix or a window offset.
+        /// </summary>
+        static Vector2 ClipOffset()
+        {
+            var p0 = GUIUtility.GUIToScreenPoint(Vector2.zero);
+            float k = Mathf.Max(1e-4f, GUIUtility.GUIToScreenPoint(Vector2.right).x - p0.x);
+            return p0 / k - _frameOrigin;
         }
 
         public static void Dot(Vector2 p, float radius, Color c)
@@ -286,6 +332,13 @@ namespace CritterCrafter.App
             return result;
         }
 
+        /// <summary>An on/off key at a fixed rect (no layout), for overlays in the 3D view.</summary>
+        public static bool ToggleAt(Rect r, bool on, string label)
+        {
+            Ensure();
+            return GUI.Toggle(r, on, label, on ? _primary : _button);
+        }
+
         /// <summary>Choice with a label on the left, for enum-like settings.</summary>
         public static int LabeledChoice(string label, int current, params string[] options)
         {
@@ -307,6 +360,26 @@ namespace CritterCrafter.App
             GUILayout.EndHorizontal();
             bool changed = GUI.changed; GUI.changed |= before;
             // only a value the user changed is clamped; one already outside the range stays as it is
+            return changed ? Mathf.Clamp(v, min, max) : value;
+        }
+
+        /// <summary>A slider whose track is logarithmic, so tiny values are as easy to set as big ones.</summary>
+        public static float LogSlider(string label, float value, float min, float max)
+        {
+            Ensure();
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, _label, GUILayout.Width(LabelWidth));
+            bool before = GUI.changed; GUI.changed = false;
+            float lmin = Mathf.Log(min), lmax = Mathf.Log(max);
+            float pos = (Mathf.Log(Mathf.Clamp(value, min, max)) - lmin) / (lmax - lmin);
+            float np = GUILayout.HorizontalSlider(pos, 0f, 1f, _track, _thumb, GUILayout.ExpandWidth(true));
+            float v = GUI.changed ? Mathf.Exp(lmin + np * (lmax - lmin)) : value;
+            GUI.changed = false;
+            float typed = FloatField(v, GUILayout.Width(52));
+            if (GUI.changed) v = typed;
+            bool changed = v != value;
+            GUILayout.EndHorizontal();
+            GUI.changed = before | changed;
             return changed ? Mathf.Clamp(v, min, max) : value;
         }
 
@@ -369,7 +442,7 @@ namespace CritterCrafter.App
             Ensure();
             string key = "ccf" + (_field_n++);
             bool focused = GUI.GetNameOfFocusedControl() == key;
-            string shown = focused && _editing.TryGetValue(key, out var t) ? t : value.ToString(Math.Abs(value) >= 100 ? "0.#" : "0.###", CultureInfo.InvariantCulture);
+            string shown = focused && _editing.TryGetValue(key, out var t) ? t : value.ToString(Math.Abs(value) >= 100 ? "0.#" : Math.Abs(value) < 0.01f && value != 0f ? "0.#####" : "0.###", CultureInfo.InvariantCulture);
             GUI.SetNextControlName(key);
             string s = GUILayout.TextField(shown, _field, o);
             if (s != shown)
@@ -409,7 +482,7 @@ namespace CritterCrafter.App
             var r = GUILayoutUtility.GetRect(content, _label, GUILayout.ExpandWidth(true));
             var box = new Rect(r.x + 2, r.y + (r.height - 12) * 0.5f, 12, 12);
             Rect(box, value ? Clay : KeyEdge);
-            if (!value) Rect(new Rect(box.x + 1, box.y + 1, 10, 10), Color.white);
+            if (!value) Rect(new Rect(box.x + 1, box.y + 1, 10, 10), FieldBg);
             else { Line(new Vector2(box.x + 2.5f, box.y + 6), new Vector2(box.x + 5, box.y + 9), 1.6f, Color.white); Line(new Vector2(box.x + 5, box.y + 9), new Vector2(box.x + 10, box.y + 3), 1.6f, Color.white); }
             GUI.Label(new Rect(r.x + 20, r.y, r.width - 20, r.height), content, _label);
             var e = Event.current;

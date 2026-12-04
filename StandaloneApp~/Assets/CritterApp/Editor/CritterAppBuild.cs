@@ -20,6 +20,7 @@ namespace CritterCrafter.App.EditorTools
     {
         const string ScenePath = "Assets/CritterApp/App.unity";
         const string ResourcesDir = "Assets/CritterApp/Resources";
+        const string IconPath = "Assets/CritterApp/Icon/CritterCrafterIcon.png";
 
         static CritterAppBuild() => EditorApplication.delayCall += () => Setup(false);
 
@@ -70,11 +71,47 @@ namespace CritterCrafter.App.EditorTools
                 PlayerSettings.SplashScreen.show = false;
                 changed = true;
             }
+            changed |= SetUpIcon(force);
             if (changed)
             {
                 AssetDatabase.SaveAssets();
                 Debug.Log("Critter Crafter App: project set up (scene, materials, player settings).");
             }
+        }
+
+        /// <summary>
+        /// The app icon (window, taskbar, executable): the sample creature drawn by code, see AppIcon.
+        /// Made once, then set as the default icon for every desktop platform.
+        /// </summary>
+        static bool SetUpIcon(bool force)
+        {
+            bool changed = false;
+            if (force || !File.Exists(IconPath))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(IconPath));
+                const int size = 512;
+                File.WriteAllBytes(IconPath, CritterCrafter.PngWriter.Encode(CritterCrafter.AppIcon.Render(size), size, size));
+                AssetDatabase.ImportAsset(IconPath, ImportAssetOptions.ForceUpdate);
+                if (AssetImporter.GetAtPath(IconPath) is TextureImporter ti)
+                {
+                    ti.textureType = TextureImporterType.Default;
+                    ti.alphaIsTransparency = true;
+                    ti.mipmapEnabled = false;
+                    ti.npotScale = TextureImporterNPOTScale.None;
+                    ti.textureCompression = TextureImporterCompression.Uncompressed;
+                    ti.SaveAndReimport();
+                }
+                changed = true;
+            }
+            var icon = AssetDatabase.LoadAssetAtPath<Texture2D>(IconPath);
+            if (icon == null) return changed;
+            var current = PlayerSettings.GetIconsForTargetGroup(BuildTargetGroup.Unknown);
+            if (current == null || current.Length == 0 || current[0] != icon)
+            {
+                PlayerSettings.SetIconsForTargetGroup(BuildTargetGroup.Unknown, new[] { icon });
+                changed = true;
+            }
+            return changed;
         }
 
         static Material BodyMaterial()

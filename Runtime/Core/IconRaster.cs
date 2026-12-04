@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace CritterCrafter
@@ -5,13 +6,75 @@ namespace CritterCrafter
     /// <summary>Pure pixel rendering for the library icons (no editor API, so it can be tested headless).</summary>
     public static class IconRaster
     {
+        /// <summary>A mouth seen from the front (its real mesh, flat colours), rows bottom-up.</summary>
+        public static Color[] Mouth(MouthStyle style, Color ink, int size)
+        {
+            var m = new MouthNode { style = style, size = 1f };
+            MouthMesher.ApplyStyleDefaults(m);
+            if (m.open < 0.3f && style != MouthStyle.Cat) m.open = 0.3f;     // show the inside
+            var md = MouthMesher.Build(m, 32);
+            var px = new Color[size * size];
+            var zb = new float[size * size];
+            for (int i = 0; i < zb.Length; i++) zb[i] = float.MinValue;
+            float scale = size * 0.82f, cx = size * 0.5f, cy = size * 0.5f;
+            for (int t = 0; t < md.triangles.Count; t += 3)
+            {
+                int a = md.triangles[t], b = md.triangles[t + 1], c = md.triangles[t + 2];
+                Vector3 A = md.vertices[a], B = md.vertices[b], C = md.vertices[c];
+                float ax = cx + A.x * scale, ay = cy + A.y * scale, bx = cx + B.x * scale, by = cy + B.y * scale, qx = cx + C.x * scale, qy = cy + C.y * scale;
+                float d = (by - qy) * (ax - qx) + (qx - bx) * (ay - qy);
+                if (Math.Abs(d) < 1e-9f) continue;
+                var col = MouthMesher.Shade(m, md.eyeRole[a]);
+                var n = (md.normals[a] + md.normals[b] + md.normals[c]).normalized;
+                float light = 0.55f + 0.45f * Mathf.Clamp01(n.z * 0.8f + n.y * 0.4f);
+                col = new Color(col.r * light, col.g * light, col.b * light, 1f);
+                int x0 = Math.Max(0, (int)Math.Floor(Math.Min(ax, Math.Min(bx, qx)))), x1 = Math.Min(size - 1, (int)Math.Ceiling(Math.Max(ax, Math.Max(bx, qx))));
+                int y0 = Math.Max(0, (int)Math.Floor(Math.Min(ay, Math.Min(by, qy)))), y1 = Math.Min(size - 1, (int)Math.Ceiling(Math.Max(ay, Math.Max(by, qy))));
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float gx = x + 0.5f, gy = y + 0.5f;
+                        float w0 = ((by - qy) * (gx - qx) + (qx - bx) * (gy - qy)) / d;
+                        float w1 = ((qy - ay) * (gx - qx) + (ax - qx) * (gy - qy)) / d;
+                        float w2 = 1f - w0 - w1;
+                        if (w0 < 0 || w1 < 0 || w2 < 0) continue;
+                        float z = w0 * A.z + w1 * B.z + w2 * C.z;
+                        int i = x + y * size;
+                        if (z <= zb[i]) continue;
+                        zb[i] = z; px[i] = col;
+                    }
+            }
+            // a thin ink edge around the mouth so it reads on any tile colour
+            var outp = (Color[])px.Clone();
+            for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    int i = x + y * size;
+                    if (px[i].a > 0) continue;
+                    bool edge = false;
+                    for (int k = 0; k < 4 && !edge; k++)
+                    {
+                        int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0), ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
+                        if (nx >= 0 && ny >= 0 && nx < size && ny < size && px[nx + ny * size].a > 0) edge = true;
+                    }
+                    if (edge) outp[i] = ink;
+                }
+            return outp;
+        }
+
         public static Color[] Eye(EyeStyle style, Color ink, int size)
         {
             var e = new EyeNode { style = style };
             if (style == EyeStyle.Bug) { e.irisColor = new Color(0.4f, 0.1f, 0.1f); e.pupilColor = new Color(0.05f, 0.02f, 0.02f); }
             if (style == EyeStyle.Goat || style == EyeStyle.Slit) e.irisColor = new Color(0.85f, 0.65f, 0.1f);
+            CritterOps.ApplyEyeStyleDefaults(e);
             var px = new Color[size * size];
-            float sx = style == EyeStyle.Almond ? 1.15f : 1f, sy = style == EyeStyle.Almond ? 0.8f : 1f;
+            var shapeScale = EyeMesher.EyeballScale(e);
+            float sx = shapeScale.x, sy = shapeScale.y;
+            // lids only on the styles that are about the lid (an open round eye reads better without one)
+            bool lid = e.hasLid && (style == EyeStyle.Serious || style == EyeStyle.Angry);
+            float tanOpen = Mathf.Tan(e.lidOpenAngle * Mathf.Deg2Rad);
+            float roll = -EyeMesher.LidRoll(e) * Mathf.Deg2Rad, cr = Mathf.Cos(roll), sr = Mathf.Sin(roll);
             for (int y = 0; y < size; y++)
                 for (int x = 0; x < size; x++)
                 {
@@ -21,6 +84,12 @@ namespace CritterCrafter
                     if (r2 > 1f) { px[x + y * size] = Color.clear; continue; }
                     var dir = new Vector3(u, v, Mathf.Sqrt(1f - r2));
                     var c = EyeMesher.Shade(e, dir, 1);
+                    if (lid)
+                    {
+                        // covered where the point lies above the open lid's rim (see EyeMesher.LidOpenRotation)
+                        float lv = -u * sr + v * cr;
+                        if (lv > dir.z * tanOpen) c = new Color(0.55f, 0.7f, 0.45f);
+                    }
                     float shade = Mathf.Lerp(0.78f, 1f, Mathf.Clamp01(Vector3.Dot(dir, new Vector3(-0.4f, 0.5f, 0.77f))));
                     c = c * shade; c.a = 1f;
                     if (r2 > 0.86f) c = ink;               // outline ring

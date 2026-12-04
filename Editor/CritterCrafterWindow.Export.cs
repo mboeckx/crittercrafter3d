@@ -76,6 +76,8 @@ namespace CritterCrafter.EditorTools
             else
                 CritterStyles.Note("Install Unity's FBX Exporter package (Package Manager) to also export rigged, animated FBX files.");
 
+            DrawGifSection();
+
             Header("Critter Crafter app");
             CritterStyles.Note("Swap creatures with the standalone Critter Crafter app through .critter files (plain JSON).");
             using (new EditorGUILayout.HorizontalScope())

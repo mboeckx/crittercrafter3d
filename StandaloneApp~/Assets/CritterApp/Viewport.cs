@@ -141,19 +141,30 @@ namespace CritterCrafter.App
     /// </summary>
     public sealed class Gizmo
     {
-        public enum Mode { Move, Rotate, Scale }
+        /// <summary>All = move arrows, rotate rings and scale boxes at the same time.</summary>
+        public enum Mode { Move, Rotate, Scale, All }
 
         public bool Dragging => _axis >= 0;
+        /// <summary>What the current drag does: move, rotate or scale (also in All mode).</summary>
+        public Mode ActiveMode => _active;
         int _axis = -1;                   // 0..2 axis, 3 centre
+        Mode _active;                     // what the current drag does (matters in All mode)
         int _hover = -1;
+        Mode _hoverMode;
         Vector2 _startMouse;
         Vector3 _startPos, _startScale, _startHit;
         Quaternion _startRot;
         Vector3 _grabPoint;
         Plane _plane;
 
+        // sizes in All mode, relative to the arrow length: rings outside the arrows, scale boxes inside
+        const float RingK = 1.3f, ScaleK = 0.55f, ArrowGrabFrom = 0.7f;
+
         static readonly Vector3[] Axes = { Vector3.right, Vector3.up, Vector3.forward };
         static Color AxisColor(int i) => i == 0 ? Ui.AxisX : i == 1 ? Ui.AxisY : i == 2 ? Ui.AxisZ : Ui.Ink;
+
+        static float RingRadius(Mode mode, float len) => mode == Mode.All ? len * RingK : len;
+        static float ScaleLength(Mode mode, float len) => mode == Mode.All ? len * ScaleK : len;
 
         /// <summary>Draws and handles the gizmo. Returns true while it changes the values.</summary>
         public bool Do(Viewport vp, Mode mode, ref Vector3 pos, ref Quaternion rot, ref Vector3 scale)
@@ -163,18 +174,20 @@ namespace CritterCrafter.App
             if (c.z <= 0) return false;
             Vector2 c2 = c;
             float len = vp.WorldSize(pos, 70f);
+            float ringR = RingRadius(mode, len);
 
-            if (e.type == EventType.MouseMove || e.type == EventType.Repaint && !Dragging) _hover = Pick(vp, mode, pos, rot, len, e.mousePosition);
-            if (e.type == EventType.Repaint) Draw(vp, mode, pos, rot, len, Dragging ? _axis : _hover);
+            if (e.type == EventType.MouseMove || e.type == EventType.Repaint && !Dragging)
+                _hover = Pick(vp, mode, pos, rot, len, e.mousePosition, out _hoverMode);
+            if (e.type == EventType.Repaint) Draw(vp, mode, pos, rot, len, Dragging ? _axis : _hover, Dragging ? _active : _hoverMode);
 
             if (e.type == EventType.MouseDown && e.button == 0 && !e.alt)
             {
-                int a = Pick(vp, mode, pos, rot, len, e.mousePosition);
+                int a = Pick(vp, mode, pos, rot, len, e.mousePosition, out var sub);
                 if (a < 0) return false;
-                _axis = a; _startMouse = e.mousePosition; _startPos = pos; _startRot = rot; _startScale = scale;
+                _axis = a; _active = sub; _startMouse = e.mousePosition; _startPos = pos; _startRot = rot; _startScale = scale;
                 var ray = vp.RayAt(e.mousePosition);
                 var view = vp.Cam.transform.forward;
-                if (mode == Mode.Move)
+                if (sub == Mode.Move)
                 {
                     if (a == 3) _plane = new Plane(-view, pos);
                     else
@@ -185,10 +198,10 @@ namespace CritterCrafter.App
                     }
                     _startHit = _plane.Raycast(ray, out float d) ? ray.GetPoint(d) : pos;
                 }
-                if (mode == Mode.Rotate && a < 3)
+                if (sub == Mode.Rotate && a < 3)
                 {
                     // where on the ring the drag started; dragging along the ring's tangent turns it
-                    _grabPoint = ClosestOnRing(vp, pos, Axes[a], len, e.mousePosition);
+                    _grabPoint = ClosestOnRing(vp, pos, Axes[a], ringR, e.mousePosition);
                 }
                 e.Use();
                 return false;
@@ -200,7 +213,7 @@ namespace CritterCrafter.App
             e.Use();
 
             var mouse = e.mousePosition;
-            switch (mode)
+            switch (_active)
             {
                 case Mode.Move:
                 {
@@ -222,8 +235,8 @@ namespace CritterCrafter.App
                         var ax = Axes[_axis];
                         var tangent = Vector3.Cross(ax, _grabPoint - pos).normalized;
                         Vector2 g = vp.ToGui(_grabPoint);
-                        Vector2 t = (Vector2)vp.ToGui(_grabPoint + tangent * len * 0.2f) - g;
-                        float screenR = Mathf.Max(20f, ((Vector2)vp.ToGui(pos + vp.Cam.transform.right * len) - c2).magnitude);
+                        Vector2 t = (Vector2)vp.ToGui(_grabPoint + tangent * ringR * 0.2f) - g;
+                        float screenR = Mathf.Max(20f, ((Vector2)vp.ToGui(pos + vp.Cam.transform.right * ringR) - c2).magnitude);
                         angle = t.sqrMagnitude > 1e-4f ? Vector2.Dot(mouse - _startMouse, t.normalized) / screenR * Mathf.Rad2Deg : 0f;
                     }
                     if (e.control || e.command) angle = Mathf.Round(angle / 15f) * 15f;
@@ -243,8 +256,9 @@ namespace CritterCrafter.App
                         var ax = _startRot * Axes[_axis];
                         Vector2 sa = (Vector2)vp.ToGui(pos + ax * len) - c2;
                         float f = sa.sqrMagnitude > 1 ? Mathf.Max(0.02f, 1f + Vector2.Dot(mouse - _startMouse, sa.normalized) / sa.magnitude) : 1f;
-                        var s = _startScale; s[_axis] *= f;
-                        scale = s;
+                        // shift scales evenly from any box
+                        if (e.shift) scale = _startScale * f;
+                        else { var s = _startScale; s[_axis] *= f; scale = s; }
                     }
                     return true;
                 }
@@ -253,11 +267,34 @@ namespace CritterCrafter.App
 
         static Vector3 Snap(Vector3 v, float s) => new Vector3(Mathf.Round(v.x / s) * s, Mathf.Round(v.y / s) * s, Mathf.Round(v.z / s) * s);
 
-        int Pick(Viewport vp, Mode mode, Vector3 pos, Quaternion rot, float len, Vector2 m)
+        int Pick(Viewport vp, Mode mode, Vector3 pos, Quaternion rot, float len, Vector2 m, out Mode sub)
         {
+            sub = mode == Mode.All ? Mode.Move : mode;
             Vector2 c = vp.ToGui(pos);
             if ((m - c).magnitude < 9f) return 3;
             int best = -1; float bestD = 8f;
+            if (mode == Mode.All)
+            {
+                // small scale boxes first, then arrow heads, then rings
+                for (int i = 0; i < 3; i++)
+                {
+                    Vector2 box = vp.ToGui(pos + rot * Axes[i] * len * ScaleK);
+                    float d = Mathf.Max(Mathf.Abs(m.x - box.x), Mathf.Abs(m.y - box.y)) - 3f;
+                    if (d < bestD) { bestD = d; best = i; sub = Mode.Scale; }
+                }
+                if (best >= 0) return best;
+                for (int i = 0; i < 3; i++)
+                {
+                    float d = Viewport.DistanceToSegment(m, vp.ToGui(pos + Axes[i] * len * ArrowGrabFrom), vp.ToGui(pos + Axes[i] * len));
+                    if (d < bestD) { bestD = d; best = i; sub = Mode.Move; }
+                }
+                for (int i = 0; i < 3; i++)
+                {
+                    float d = RingDistance(vp, pos, Axes[i], len * RingK, m);
+                    if (d < bestD) { bestD = d; best = i; sub = Mode.Rotate; }
+                }
+                return best;
+            }
             for (int i = 0; i < 3; i++)
             {
                 float d;
@@ -305,46 +342,59 @@ namespace CritterCrafter.App
             return bestP;
         }
 
-        void Draw(Viewport vp, Mode mode, Vector3 pos, Quaternion rot, float len, int hot)
+        void Draw(Viewport vp, Mode mode, Vector3 pos, Quaternion rot, float len, int hot, Mode hotMode)
         {
             Vector2 c = vp.ToGui(pos);
             var view = vp.Cam.transform.forward;
+            bool all = mode == Mode.All;
             for (int i = 0; i < 3; i++)
             {
-                var col = AxisColor(i);
-                if (hot == i) col = Color.Lerp(col, Color.white, 0.35f);
-                float w = hot == i ? 3f : 2f;
-                if (mode == Mode.Rotate)
+                if (mode == Mode.Rotate || all) DrawRing(vp, pos, i, RingRadius(mode, len), view, hot == i && (!all || hotMode == Mode.Rotate));
+                if (mode == Mode.Move || all) DrawArrow(vp, c, pos + Axes[i] * len, i, hot == i && (!all || hotMode == Mode.Move));
+                if (mode == Mode.Scale || all)
                 {
-                    // the far half of each ring is drawn faint
-                    Vector3? prev = null;
-                    foreach (var p in Ring(pos, Axes[i], len))
-                    {
-                        if (prev.HasValue)
-                        {
-                            bool front = Vector3.Dot((prev.Value + p) * 0.5f - pos, view) < 0f;
-                            vp.WorldLine(prev.Value, p, front ? w : 1f, front ? col : new Color(col.r, col.g, col.b, 0.25f));
-                        }
-                        prev = p;
-                    }
-                }
-                else
-                {
-                    var ax = mode == Mode.Scale ? rot * Axes[i] : Axes[i];
-                    Vector2 tip = vp.ToGui(pos + ax * len);
-                    Ui.Line(c, tip, w, col);
-                    if (mode == Mode.Scale) Ui.Rect(new Rect(tip.x - 4, tip.y - 4, 8, 8), col);
-                    else
-                    {
-                        var d = (tip - c).normalized; var n = new Vector2(-d.y, d.x);
-                        Ui.Line(tip, tip - d * 10 + n * 5, w, col);
-                        Ui.Line(tip, tip - d * 10 - n * 5, w, col);
-                    }
+                    bool h = hot == i && (!all || hotMode == Mode.Scale);
+                    var col = AxisColor(i); if (h) col = Color.Lerp(col, Color.white, 0.35f);
+                    Vector2 tip = vp.ToGui(pos + rot * Axes[i] * ScaleLength(mode, len));
+                    if (!all) Ui.Line(c, tip, h ? 3f : 2f, col);
+                    else Ui.Line(c, tip, 1f, new Color(col.r, col.g, col.b, 0.6f));
+                    float b = h ? 5f : 4f;
+                    Ui.Rect(new Rect(tip.x - b, tip.y - b, b * 2, b * 2), col);
                 }
             }
             var cc = hot == 3 ? Ui.Clay : Ui.Ink;
             if (mode == Mode.Rotate) Ui.Ring(c, 7, cc);
             else Ui.Outline(new Rect(c.x - 6, c.y - 6, 12, 12), cc);
+        }
+
+        static void DrawRing(Viewport vp, Vector3 pos, int i, float r, Vector3 view, bool hot)
+        {
+            var col = AxisColor(i);
+            if (hot) col = Color.Lerp(col, Color.white, 0.35f);
+            float w = hot ? 3f : 2f;
+            // the far half of each ring is drawn faint
+            Vector3? prev = null;
+            foreach (var p in Ring(pos, Axes[i], r))
+            {
+                if (prev.HasValue)
+                {
+                    bool front = Vector3.Dot((prev.Value + p) * 0.5f - pos, view) < 0f;
+                    vp.WorldLine(prev.Value, p, front ? w : 1f, front ? col : new Color(col.r, col.g, col.b, 0.25f));
+                }
+                prev = p;
+            }
+        }
+
+        static void DrawArrow(Viewport vp, Vector2 c, Vector3 tipWorld, int i, bool hot)
+        {
+            var col = AxisColor(i);
+            if (hot) col = Color.Lerp(col, Color.white, 0.35f);
+            float w = hot ? 3f : 2f;
+            Vector2 tip = vp.ToGui(tipWorld);
+            Ui.Line(c, tip, w, col);
+            var d = (tip - c).normalized; var n = new Vector2(-d.y, d.x);
+            Ui.Line(tip, tip - d * 10 + n * 5, w, col);
+            Ui.Line(tip, tip - d * 10 - n * 5, w, col);
         }
     }
 }
