@@ -171,9 +171,15 @@ namespace CritterCrafter.App.EditorTools
                 target = target,
                 options = BuildOptions.None,
             });
-            bool ok = report.summary.result == BuildResult.Succeeded;
-            Console.WriteLine(ok ? $"Critter Crafter App: built {path}" : $"Critter Crafter App: build for {target} failed ({report.summary.totalErrors} errors)");
-            EditorApplication.Exit(ok ? 0 : 1);
+            var sum = report.summary;
+            bool ok = sum.result == BuildResult.Succeeded;
+            Console.WriteLine(ok ? $"Critter Crafter App: built {path}" : $"Critter Crafter App: build for {target} failed ({sum.totalErrors} errors)");
+            // GameCI checks the log for this block and for the "Build succeeded!" line (same text as its own build script).
+            string eol = Environment.NewLine;
+            Console.WriteLine($"{eol}###########################{eol}#      Build results      #{eol}###########################{eol}{eol}" +
+                              $"Duration: {sum.totalTime}{eol}Warnings: {sum.totalWarnings}{eol}Errors: {sum.totalErrors}{eol}Size: {sum.totalSize} bytes{eol}");
+            Console.WriteLine(ok ? "Build succeeded!" : $"Build failed! ({sum.result})");
+            EditorApplication.Exit(ok ? 0 : 101);
         }
     }
 }

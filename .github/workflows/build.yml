@@ -1,4 +1,4 @@
-# Checks the package and builds the desktop app for Windows, macOS and Linux.
+# Checks the package and builds the desktop app for Windows (macOS and Linux are switched off for now).
 #
 #   pull request  -> tests, then builds, published as a pre-release named "PR #<n>" (replaced on every push)
 #   push to main  -> tests, then builds, published as the release v<package.json version>
@@ -97,8 +97,9 @@ jobs:
       matrix:
         include:
           - { name: Windows, targetPlatform: StandaloneWindows64 }
-          - { name: macOS, targetPlatform: StandaloneOSX }
-          - { name: Linux, targetPlatform: StandaloneLinux64 }
+          # macOS and Linux are switched off for now; add them back with:
+          # - { name: macOS, targetPlatform: StandaloneOSX }
+          # - { name: Linux, targetPlatform: StandaloneLinux64 }
     steps:
       - uses: actions/checkout@v4
 
