@@ -41,7 +41,13 @@ namespace CritterCrafter.EditorTools
         [OnOpenAsset]
         static bool OnOpenAsset(int instanceId, int line)
         {
+#if UNITY_6000_3_OR_NEWER
+            // Instance IDs became entity IDs in Unity 6 and the int lookup no longer compiles in 6.6.
+            // A double-clicked asset is always the selection, so take it from there.
+            var a = Selection.activeObject as CritterAsset;
+#else
             var a = EditorUtility.InstanceIDToObject(instanceId) as CritterAsset;
+#endif
             if (a == null) return false;
             Open().SetAsset(a);
             return true;
