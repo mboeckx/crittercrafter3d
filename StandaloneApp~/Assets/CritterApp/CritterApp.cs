@@ -344,7 +344,7 @@ namespace CritterCrafter.App
             Ui.Rect(r, Ui.Paper);
             Ui.Rect(new Rect(r.x, r.yMax - 2, r.width, 2), Ui.Clay);
             GUI.Label(new Rect(14, 9, 140, 22), "critter crafter", Ui.Title);
-            float left = Mathf.Min(460f, Mathf.Max(160f, r.width - 560f));
+            float left = Mathf.Min(460f, Mathf.Max(160f, r.width - 630f));
             if (left > 200f) GUI.Label(new Rect(150, 11, left - 160f, 20), "/  " + _name + (_dirty ? "  *" : ""), Ui.MutedLabel);
 
             // the ui-size button sits at a fixed spot on the right, so it can always be reached
@@ -358,7 +358,10 @@ namespace CritterCrafter.App
             if (GUI.Button(themeBtn, new GUIContent(Ui.Dark ? "light" : "dark", "Switch between light and dark mode"), Ui.Button))
                 SetDarkMode(!Ui.Dark);
 
-            GUILayout.BeginArea(new Rect(r.x + left, r.y + 6, themeBtn.x - left - 8, 28));
+            var gifBtn = new Rect(themeBtn.x - 70, r.y + 6, 64, 26);
+            GifButton(gifBtn);
+
+            GUILayout.BeginArea(new Rect(r.x + left, r.y + 6, gifBtn.x - left - 8, 28));
             GUILayout.BeginHorizontal();
             GUILayout.FlexibleSpace();
             if (Ui.Btn("new")) ConfirmDiscard(() => NewCritter(false));

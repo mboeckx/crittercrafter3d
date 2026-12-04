@@ -551,6 +551,41 @@ static class Program
             Check(picked.Count == 1 && picked[0] == s1.id, "box selection picks visible parts whose middle is inside, in front of the camera");
         }
 
+        Console.WriteLine("Animated GIF");
+        {
+            int w = 97, h = 61;
+            var frames = new List<Color32[]>();
+            for (int f = 0; f < 6; f++)
+            {
+                var px = new Color32[w * h];
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++)
+                    {
+                        // smooth gradient (more than 256 colours) plus a moving red block
+                        bool block = x >= f * 10 && x < f * 10 + 12 && y >= 20 && y < 32;
+                        px[y * w + x] = block ? new Color32(230, 30, 30, 255) : new Color32((byte)(x * 255 / w), (byte)(y * 255 / h), (byte)(128 + f * 20), 255);
+                    }
+                frames.Add(px);
+            }
+            var gif = GifWriter.Encode(frames, w, h, 5);
+            File.WriteAllBytes(Path.Combine(outDir, "test.gif"), gif);
+            // raw frames for the independent decoder check in check_gif.py
+            using (var fs = File.Create(Path.Combine(outDir, "test.rgb")))
+                foreach (var fr in frames) foreach (var c in fr) { fs.WriteByte(c.r); fs.WriteByte(c.g); fs.WriteByte(c.b); }
+            Check(gif.Length > 100 && gif[0] == 'G' && gif[gif.Length - 1] == 0x3B, $"gif written ({gif.Length / 1024} KB for 6 frames)");
+            var flat = new List<Color32[]> { Enumerable.Repeat(new Color32(10, 200, 90, 255), 300 * 200).ToArray() };
+            Check(GifWriter.Encode(flat, 300, 200, 4).Length < 3000, "a flat frame compresses well (long LZW runs, table resets)");
+        }
+
+        Console.WriteLine("App icon");
+        {
+            var sw2 = Stopwatch.StartNew();
+            var icon = AppIcon.Render(256);
+            File.WriteAllBytes(Path.Combine(outDir, "icon.png"), PngWriter.Encode(icon, 256, 256));
+            int opaque = icon.Count(c => c.a == 255), clear = icon.Count(c => c.a == 0);
+            Check(opaque > 256 * 256 * 0.8 && clear > 0 && icon[0].a == 0 && icon[128 + 128 * 256].a == 255, $"icon drawn: rounded tile, transparent corners ({sw2.ElapsedMilliseconds} ms)");
+        }
+
         Console.WriteLine("Mouths: styles, bones, poses");
         {
             foreach (MouthStyle st in Enum.GetValues(typeof(MouthStyle)))

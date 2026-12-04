@@ -40,6 +40,8 @@ namespace CritterCrafter.App
             GUILayout.EndHorizontal();
             if (_lastExportPath != null) Ui.Note("Last export: " + _lastExportPath);
 
+            DrawGifSettings();
+
             Ui.Section("your file");
             Ui.Note("Creatures are saved as .critter files (plain JSON) in your Critter Crafter folder. " +
                     "The Unity tool opens them too, so you can move a creature into a Unity project and keep editing it there.");
