@@ -29,6 +29,24 @@ namespace CritterCrafter
             uvs = null;
         }
 
+        /// <summary>Drops triangles with no area (a sphere's pole rows make some); returns how many went.</summary>
+        public int RemoveDegenerateTriangles()
+        {
+            int kept = 0, before = triangles.Count / 3;
+            for (int t = 0; t + 2 < triangles.Count; t += 3)
+            {
+                int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
+                Vector3 pa = vertices[a], pb = vertices[b], pc = vertices[c];
+                var n = Vector3.Cross(pb - pa, pc - pa);
+                float e = System.Math.Max((pb - pa).sqrMagnitude, System.Math.Max((pc - pb).sqrMagnitude, (pa - pc).sqrMagnitude));
+                if (a == b || b == c || a == c || n.sqrMagnitude <= e * e * 1e-12f) continue;
+                triangles[kept * 3] = a; triangles[kept * 3 + 1] = b; triangles[kept * 3 + 2] = c;
+                kept++;
+            }
+            triangles.RemoveRange(kept * 3, triangles.Count - kept * 3);
+            return before - kept;
+        }
+
         public Bounds ComputeBounds()
         {
             if (vertices.Count == 0) return new Bounds();

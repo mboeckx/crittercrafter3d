@@ -337,7 +337,7 @@ static class Program
     static Built BuildAll(CritterModel m, int res, int tex)
     {
         var scene = new SdfScene(m);
-        var body = DualContouring.Build(scene, res, m.hardEdgeAngle);
+        var body = DualContouring.Build(scene, res, m.hardEdgeAngle, default, m.KeepFraction());
         foreach (var e in m.eyes) body.Append(EyeMesher.Build(e));
         foreach (var mo in m.mouths) body.Append(MouthMesher.Build(mo));
         var uv = UvUnwrapper.Unwrap(body, tex);
@@ -644,6 +644,185 @@ static class Program
                 Check(!Directory.Exists(cleanup), "the download is removed afterwards");
                 try { Directory.Delete(root, true); } catch { }
             }
+        }
+
+        Console.WriteLine("Fewer triangles: whole creature and single parts");
+        {
+            var m = SampleCritters.Blobby();
+            Check(m.KeepFraction() == null, "nothing is reduced by default");
+            var scene = new SdfScene(m);
+            var full = DualContouring.Build(scene, 96, m.hardEdgeAngle);
+            Dictionary<int, int> PerPart(MeshData md)
+            {
+                var d = new Dictionary<int, int>();
+                for (int t = 0; t < md.triangles.Count; t += 3) { int pp = md.partIds[md.triangles[t]]; d.TryGetValue(pp, out int c); d[pp] = c + 1; }
+                return d;
+            }
+            (int bad, int edges) Open(MeshData md)
+            {
+                // weld split (hard edge) vertices by position, then count edges not shared by exactly two triangles
+                var weld = new Dictionary<Vector3, int>(); var id = new int[md.VertexCount];
+                for (int v = 0; v < md.VertexCount; v++) { if (!weld.TryGetValue(md.vertices[v], out int w)) weld[md.vertices[v]] = w = weld.Count; id[v] = w; }
+                var ec = new Dictionary<long, int>();
+                for (int t = 0; t < md.triangles.Count; t += 3)
+                    for (int k = 0; k < 3; k++)
+                    {
+                        int a = id[md.triangles[t + k]], c = id[md.triangles[t + (k + 1) % 3]];
+                        long key = a < c ? ((long)a << 32) | (uint)c : ((long)c << 32) | (uint)a;
+                        ec.TryGetValue(key, out int n); ec[key] = n + 1;
+                    }
+                return (ec.Values.Count(n => n != 2), ec.Count);
+            }
+            float size = CritterMath.MaxComp(full.ComputeBounds().size);
+            var sw = Stopwatch.StartNew();
+            m.simplify = 0.75f;
+            var reduced = DualContouring.Build(scene, 96, m.hardEdgeAngle, default, m.KeepFraction());
+            long ms = sw.ElapsedMilliseconds;
+            float ratio = reduced.TriangleCount / (float)full.TriangleCount;
+            Check(ratio > 0.2f && ratio < 0.32f, $"a quarter of the triangles kept ({full.TriangleCount} -> {reduced.TriangleCount}, {ms} ms)");
+            var (openFull, _) = Open(full);
+            var (openRed, edgesRed) = Open(reduced);
+            Check(openRed <= openFull + edgesRed / 500, $"the reduced creature stays closed ({openRed} open edges of {edgesRed}, {openFull} before)");
+            float worst = reduced.vertices.Max(v => Math.Abs(scene.Evaluate(v)));
+            Check(worst < size * 0.01f, $"reduced vertices stay on the surface (worst {worst / size * 100:0.00}% of the size)");
+            Check(reduced.partIds.All(id => id >= 0) && reduced.normals.All(nn => Math.Abs(nn.magnitude - 1f) < 1e-3f), "parts and normals are set after reducing");
+            int Flipped(MeshData md)
+            {
+                int bad = 0;
+                for (int t = 0; t < md.triangles.Count; t += 3)
+                {
+                    Vector3 a = md.vertices[md.triangles[t]], b = md.vertices[md.triangles[t + 1]], c = md.vertices[md.triangles[t + 2]];
+                    var fn = Vector3.Cross(b - a, c - a);
+                    if (fn.sqrMagnitude > 1e-20f && Vector3.Dot(fn, scene.Gradient((a + b + c) / 3f, size * 0.002f)) < 0) bad++;
+                }
+                return bad;
+            }
+            int flipFull = Flipped(full), flipRed = Flipped(reduced);
+            Check(flipRed <= reduced.TriangleCount / 200, $"reduced triangles still face outwards ({flipRed} of {reduced.TriangleCount} against the field, {flipFull} of {full.TriangleCount} before)");
+
+            m.simplify = 0f;
+            var head = m.shapes.First(x => x.name.StartsWith("Head"));
+            head.simplify = 0.8f;
+            var partial = DualContouring.Build(scene, 96, m.hardEdgeAngle, default, m.KeepFraction());
+            var before = PerPart(full); var after = PerPart(partial);
+            float headRatio = after.GetValueOrDefault(head.id) / (float)before[head.id];
+            int restBefore = before.Where(kv => kv.Key != head.id).Sum(kv => kv.Value), restAfter = after.Where(kv => kv.Key != head.id).Sum(kv => kv.Value);
+            Check(headRatio < 0.3f && restAfter > restBefore * 0.97f, $"a part set to less detail loses its triangles and only those (head {headRatio:P0}, rest {restAfter}/{restBefore})");
+
+            m.simplify = 0.6f;
+            var lb = BuildAll(m, 96, 512);
+            var glb = GltfWriter.Write(new GltfWriter.Input { name = "Low", model = m, mesh = lb.mesh, weights = lb.weights, rig = lb.rig,
+                png = PngWriter.Encode(lb.canvas.ToColor32(), lb.canvas.size, lb.canvas.size) });
+            File.WriteAllBytes(Path.Combine(outDir, "lowpoly.glb"), glb);
+            File.WriteAllBytes(Path.Combine(outDir, "lowpoly.png"), PngWriter.Encode(lb.canvas.ToColor32(), lb.canvas.size, lb.canvas.size));
+            File.WriteAllText(Path.Combine(outDir, "lowpoly.obj"), ObjWriter.Write(lb.mesh, "lowpoly.mtl", "Low"));
+            Check(lb.weights.Length == lb.mesh.VertexCount && glb.Length > 1000, $"a reduced creature rigs, paints and exports ({lb.mesh.TriangleCount} tris)");
+        }
+
+        Console.WriteLine("Placing: last size, copies of parts");
+        {
+            var m = new CritterModel();
+            m.EnsureRootBone();
+            var body = ShapeLibrary.NewShape(m, ShapeType.Sphere, "Body"); body.scale = Vector3.one; m.shapes.Add(body);
+            var cube = ShapeLibrary.Entries.First(e => e.name == "Cube");
+            var first = CritterOps.PlaceShape(m, cube, null, new Vector3(0, 1, 0), false);
+            first.scale = new Vector3(0.3f, 0.6f, 0.2f); first.roundness = 0.12f; first.bend = 40f; first.color = Color.red;
+            var second = CritterOps.PlaceShape(m, cube, null, new Vector3(0, 2, 0), false, first);
+            Check(second.scale == first.scale && second.roundness == 0.12f && second.bend == 40f && second.color != Color.red && second.position.y == 2f,
+                "a new shape takes the last one's size and shape settings, not its colour or place");
+            var ball = CritterOps.PlaceShape(m, ShapeLibrary.Entries.First(e => e.name == "Ball"), null, Vector3.zero, false, first);
+            Check(ball.scale != first.scale, "a different kind of shape keeps its own size");
+
+            // a two-part leg: a thigh at the side, pointing out (+x), and a foot below it
+            var thigh = ShapeLibrary.NewShape(m, ShapeType.Capsule, "Thigh"); thigh.position = new Vector3(0.5f, 0, 0);
+            thigh.rotation = CritterMath.ToEuler(CritterMath.FromTo(Vector3.up, Vector3.right)); m.shapes.Add(thigh);
+            var foot = ShapeLibrary.NewShape(m, ShapeType.Sphere, "Foot"); foot.position = new Vector3(0.8f, -0.1f, 0); m.shapes.Add(foot);
+            var hit = new MeshHit { point = new Vector3(0, 0.2f, 0.9f), normal = Vector3.forward, partId = body.id };
+            int n0 = m.shapes.Count;
+            var copies = CritterOps.PlaceCopies(m, new[] { thigh.id, foot.id }, hit, Vector3.zero, false);
+            var ct = m.FindShape(copies[0]); var cf = m.FindShape(copies[1]);
+            var ctUp = CritterMath.Rotate(CritterMath.Euler(ct.rotation), Vector3.up);
+            Check(copies.Count == 2 && m.shapes.Count == n0 + 2 && (ct.position - hit.point).magnitude < 1e-5f, "the copy's first part lands where the creature was clicked");
+            Check(Vector3.Dot(ctUp, Vector3.forward) > 0.999f, "the copy grows out of the surface it was put on");
+            Check(Math.Abs((cf.position - ct.position).magnitude - (foot.position - thigh.position).magnitude) < 1e-5f && cf.position.z > ct.position.z + 0.25f,
+                "the other parts keep their place around the first, turned with it");
+            Check(ct.name == "Thigh copy" && ct.mirrorPartnerId == -1 && ct.boneId == body.boneId, "copies are named, unlinked and follow the part they sit on");
+
+            var side = new MeshHit { point = new Vector3(0.6f, 0.4f, 0.6f), normal = CritterMath.Normalize(new Vector3(1, 0, 1)), partId = body.id };
+            n0 = m.shapes.Count;
+            var sym = CritterOps.PlaceCopies(m, new[] { foot.id }, side, Vector3.zero, true);
+            var sf = m.FindShape(sym[0]);
+            Check(m.shapes.Count == n0 + 2 && sf.mirrorPartnerId >= 0 && m.FindShape(sf.mirrorPartnerId).position.x < 0, "with symmetry a copy gets its mirror partner");
+            n0 = m.shapes.Count;
+            var pairCopy = CritterOps.PlaceCopies(m, new[] { sf.id, sf.mirrorPartnerId }, side, Vector3.zero, true);
+            Check(pairCopy.Count == 1 && m.shapes.Count == n0 + 2, "copying a mirror pair with symmetry copies one side and mirrors it");
+            n0 = m.shapes.Count;
+            var air = CritterOps.PlaceCopies(m, new[] { thigh.id }, null, new Vector3(0, 3, 0), false);
+            Check(m.FindShape(air[0]).position == new Vector3(0, 3, 0) && m.FindShape(air[0]).rotation == thigh.rotation, "a copy dropped on empty space keeps its turn");
+
+            var eye = CritterOps.PlaceEye(m, EyeStyle.Anime, new MeshHit { point = new Vector3(0.3f, 0.3f, 0.9f), normal = Vector3.forward, partId = body.id }, Vector3.zero, false);
+            int e0 = m.eyes.Count;
+            var eyeCopy = CritterOps.PlaceEyeCopy(m, eye, side, Vector3.zero, true);
+            var look = CritterMath.Rotate(CritterMath.Euler(eyeCopy.rotation), Vector3.forward);
+            Check(m.eyes.Count == e0 + 2 && Vector3.Dot(look, side.normal) > 0.999f && eyeCopy.style == EyeStyle.Anime && eyeCopy.name == "Eye.L",
+                "a copied eye looks out of the new spot and gets its mirror");
+        }
+
+        Console.WriteLine("Crash recovery files");
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "critter-recovery-" + Guid.NewGuid().ToString("N"));
+            var now = new DateTime(2026, 12, 7, 10, 0, 0, DateTimeKind.Utc);
+            var m = SampleCritters.Blobby();
+            string json = "{\"name\":\"Blöbby ✓\",\"n\":" + m.shapes.Count + "}";
+            Recovery.Write(dir, 111, json, "Blobby\nthe second", null, now);
+            Recovery.Write(dir, 222, "{}", "Other window", "/x/other.critter", now.AddMinutes(1));
+            Recovery.Write(dir, 444, "{\"old\":1}", "Older crash", "C:\\Users\\me\\My Critters\\old.critter", now.AddMinutes(-30));
+            Recovery.Write(dir, 111, json, "Blobby\nthe second", null, now.AddMinutes(2));   // replaces the earlier copy
+            File.WriteAllText(Path.Combine(dir, "autosave-555.critter"), "half written");
+            var left = Recovery.FindLeftOver(dir, 333, pid => pid == 222);
+            Check(left.Count == 2 && left[0].pid == 111 && left[1].pid == 444, "files of closed windows are found, newest first; a running window's file is left alone");
+            Check(left[0].modelJson == json && left[0].name == "Blobby the second" && left[0].originalPath == null && left[0].savedUtc == now.AddMinutes(2),
+                "the creature, its name and the time come back exactly");
+            Check(left[1].originalPath == "C:\\Users\\me\\My Critters\\old.critter", "the file it came from is remembered");
+            Check(!File.Exists(Path.Combine(dir, "autosave-555.critter")) && !Directory.GetFiles(dir, "*.tmp").Any(), "unreadable leftovers are cleaned up");
+            Recovery.Discard(left[1]);
+            Recovery.Clear(dir, 111);
+            Check(Recovery.FindLeftOver(dir, 333, pid => false).Select(x => x.pid).SequenceEqual(new[] { 222 }), "discarded and cleared files are gone");
+            try { Directory.Delete(dir, true); } catch { }
+        }
+
+        Console.WriteLine("Pyrite64 / N64 mode");
+        {
+            var m = SampleCritters.Blobby();
+            m.n64.enabled = true; m.n64.triangleBudget = 1200; m.n64.textureSize = 64; m.n64.height = 100f;
+            var sw = Stopwatch.StartNew();
+            var b = CritterPipeline.Run(m, (int)MeshQuality.Normal, 1024, default);
+            long ms = sw.ElapsedMilliseconds;
+            var report = b.N64Report();
+            foreach (var c in report) Console.WriteLine("  info " + (c.ok ? "ok   " : "over ") + c.text);
+            Check(b.mesh.TriangleCount <= 1200 && b.mesh.TriangleCount > 900, $"the creature fits the triangle budget, eyes included ({b.mesh.TriangleCount} of 1200, {ms} ms)");
+            Check(N64Spec.IsRigid(b.weights) && b.weights.All(w => w.b0 >= 0 && w.b0 < b.rig.bones.Count), "every vertex follows one bone");
+            Check(b.textureSize == 64 && b.canvas.size == 64, "the texture is 64 x 64");
+            Check(report.All(c => c.ok), "every Pyrite64 check passes");
+            var draft = CritterPipeline.Run(m, (int)MeshQuality.Draft, 1024, default, draft: true);
+            Check(draft.mesh.TriangleCount <= 1200, $"drafts keep the budget too ({draft.mesh.TriangleCount})");
+            var glb = b.ToGlb("Blobby64");
+            File.WriteAllBytes(Path.Combine(outDir, "pyrite64.glb"), glb);
+            File.WriteAllBytes(Path.Combine(outDir, "pyrite64.png"), PngWriter.Encode(b.canvas.ToColor32(), 64, 64));
+            File.WriteAllText(Path.Combine(outDir, "pyrite64.obj"), ObjWriter.Write(b.mesh, "pyrite64.mtl", "Blobby64"));
+            string json = System.Text.Encoding.UTF8.GetString(glb, 20, (int)BitConverter.ToUInt32(glb, 12));
+            Check(json.Contains("\"COLOR_0\"") && !json.Contains("_Outline"), "the export has vertex colours and no outline");
+            var mx = System.Text.RegularExpressions.Regex.Match(json, "\"POSITION\":(\\d+)");
+            Check(mx.Success, "positions are written");
+            var acc = (System.Text.RegularExpressions.Regex.Matches(json, "\"max\":\\[([-0-9.eE,]+)\\]"));
+            float top = acc.Count > 0 ? acc.Cast<System.Text.RegularExpressions.Match>().Select(x => x.Groups[1].Value.Split(',')).Where(v => v.Length == 3).Select(v => float.Parse(v[1], System.Globalization.CultureInfo.InvariantCulture)).Max() : 0;
+            Check(top > 80f && top < 120f, $"the creature is about 100 units tall in the export (top at {top:0.#})");
+            var cols = N64Spec.VertexColors(b.mesh, b.canvas.ToColor32(), 64);
+            Check(cols.Select(c => c.r / 16 * 256 + c.g / 16 * 16 + c.b / 16).Distinct().Count() > 4, "vertex colours carry the paint");
+
+            m.n64.enabled = false;
+            var normal = CritterPipeline.Run(m, (int)MeshQuality.Normal, 1024, default);
+            Check(normal.mesh.TriangleCount > b.mesh.TriangleCount * 10 && !N64Spec.IsRigid(normal.weights), "turning the mode off brings the detail back");
         }
 
         Console.WriteLine("Mouths: styles, bones, poses");

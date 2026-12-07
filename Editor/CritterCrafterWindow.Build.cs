@@ -16,6 +16,10 @@ namespace CritterCrafter.EditorTools
         int _importResolution = 48;
         List<CritterPartPrefab> _prefabs;
         string _newPrefabName = "My Part";
+        [SerializeField] bool _reuseSize = true;
+        bool _showDetail;
+        readonly Dictionary<string, int> _lastPlaced = new Dictionary<string, int>();
+        readonly Dictionary<string, ShapeNode> _lastSize = new Dictionary<string, ShapeNode>();
 
         void DrawBuildTab()
         {
@@ -29,6 +33,9 @@ namespace CritterCrafter.EditorTools
             EditorGUI.BeginChangeCheck();
             float hard = EditorGUILayout.Slider(new GUIContent("Hard edge angle", "Edges sharper than this get crisp shading"), M.hardEdgeAngle, 10f, 180f);
             if (EditorGUI.EndChangeCheck()) { RecordUndo("Hard edge angle"); M.hardEdgeAngle = hard; Changed(Dragging); }
+            _reuseSize = EditorGUILayout.ToggleLeft(new GUIContent("New shapes take the size of the last one", "Placing a shape again uses the size and settings of the last one placed from the same tile"), _reuseSize);
+            _showDetail = Fold(_showDetail, M.N64 ? "mesh detail and Pyrite64 (N64): on" : "mesh detail and Pyrite64 (N64)");
+            if (_showDetail) DrawMeshDetail();
 
             if (_placing != null)
                 CritterStyles.Attention($"Click the creature in the Scene view to place the {_placingLabel.ToLowerInvariant()}. Empty space puts it at the default spot; Esc cancels.");
@@ -136,10 +143,86 @@ namespace CritterCrafter.EditorTools
         bool PlaceShape(ShapeLibrary.Entry entry, MeshHit? hit)
         {
             RecordUndo("Add " + entry.name);
-            var s = CritterOps.PlaceShape(M, entry, hit, DefaultSpawnPoint(), symmetry);
+            ShapeNode sizeFrom = null;
+            if (_reuseSize)
+            {
+                if (_lastPlaced.TryGetValue(entry.name, out int last)) sizeFrom = M.FindShape(last);
+                if (sizeFrom == null) _lastSize.TryGetValue(entry.name, out sizeFrom);
+            }
+            var s = CritterOps.PlaceShape(M, entry, hit, DefaultSpawnPoint(), symmetry, sizeFrom);
+            _lastPlaced[entry.name] = s.id;
+            _lastSize[entry.name] = s.Clone();
             SelectShape(s.id, false);
             Changed();
             return true;
+        }
+
+        /// <summary>Starts placing copies of the selected parts (or eye) where the creature is clicked.</summary>
+        void StartPlacingCopy()
+        {
+            var eye = SelectedEye;
+            if (eye != null)
+            {
+                int eyeId = eye.id;
+                TogglePlacing("copy of " + eye.name, hit =>
+                {
+                    var src = M.FindEye(eyeId);
+                    if (src == null) return true;
+                    RecordUndo("Place copy");
+                    SelectEye(CritterOps.PlaceEyeCopy(M, src, hit, DefaultSpawnPoint(), symmetry).id);
+                    Changed();
+                    return false;   // keep placing until Esc or the button again
+                });
+                return;
+            }
+            if (selShapes.Count == 0) return;
+            var ids = selShapes.ToList();
+            TogglePlacing("copy of " + M.FindShape(ids[0])?.name, hit =>
+            {
+                if (ids.All(id => M.FindShape(id) == null)) return true;
+                RecordUndo("Place copy");
+                selShapes = CritterOps.PlaceCopies(M, ids, hit, DefaultSpawnPoint(), symmetry);
+                selEye = -1; selMouth = -1;
+                Changed();
+                return false;
+            });
+        }
+
+        static readonly GUIContent[] N64TextureNames = { new GUIContent("32"), new GUIContent("64"), new GUIContent("128"), new GUIContent("256") };
+
+        void DrawMeshDetail()
+        {
+            EditorGUI.BeginChangeCheck();
+            float fewer = EditorGUILayout.Slider(new GUIContent("Fewer triangles %", "Thins the mesh where it is flattest (0 = every triangle)"), M.simplify * 100f, 0f, 95f);
+            if (EditorGUI.EndChangeCheck()) { RecordUndo("Fewer triangles"); M.simplify = fewer / 100f; Changed(Dragging); }
+            var mesh = _preview?.Current?.mesh;
+            if (mesh != null) EditorGUILayout.LabelField($"{mesh.TriangleCount:N0} triangles, {mesh.VertexCount:N0} vertices", EditorStyles.miniLabel);
+
+            if (M.n64 == null) M.n64 = new N64Settings();
+            var n = M.n64;
+            EditorGUI.BeginChangeCheck();
+            bool on = EditorGUILayout.ToggleLeft(new GUIContent("Pyrite64 (N64) mode", "Triangle budget, one bone per vertex, small texture, simple eyes and mouths, no outline"), n.enabled);
+            int budget = n.triangleBudget, tex = n.textureSize; bool vcol = n.vertexColors; float height = n.height;
+            if (on)
+            {
+                budget = EditorGUILayout.IntSlider("Triangle budget", n.triangleBudget, 150, 5000);
+                int ti = Mathf.Max(0, Array.IndexOf(N64Spec.TextureSizes, n.textureSize));
+                tex = N64Spec.TextureSizes[EditorGUILayout.Popup(new GUIContent("Texture size"), ti, N64TextureNames)];
+                vcol = EditorGUILayout.Toggle("Paint in vertex colours", n.vertexColors);
+                height = EditorGUILayout.Slider("Height (engine units)", n.height, 5f, 2000f);
+            }
+            if (EditorGUI.EndChangeCheck())
+            {
+                RecordUndo("Pyrite64 settings");
+                n.enabled = on; n.triangleBudget = budget; n.textureSize = tex; n.vertexColors = vcol; n.height = Mathf.Max(1f, height);
+                Changed(Dragging);
+            }
+            if (!on) return;
+            var b = _preview?.Current;
+            if (b != null && !_preview.Busy)
+                foreach (var c in b.N64Report())
+                    EditorGUILayout.LabelField((c.ok ? "✓  " : "✗  ") + c.text, c.ok ? EditorStyles.miniLabel : EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox("Pyrite64 imports glTF from Blender with fast64 materials: export a .glb, open it in Blender, give its material a fast64 setup and export it for Pyrite64.", MessageType.None);
         }
 
 
@@ -335,6 +418,8 @@ namespace CritterCrafter.EditorTools
                     if (GUILayout.Button("mirror copy")) MirrorSelection();
                     if (GUILayout.Button("delete")) DeleteSelection();
                 }
+                using (new EditorGUI.DisabledScope(SelectedShape == null && SelectedEye == null))
+                    if (GUILayout.Button(new GUIContent("place copy", "Click the creature to put copies of the selection there (Esc stops)"))) StartPlacingCopy();
                 using (new EditorGUI.DisabledScope(SelectedShape == null))
                 {
                     if (GUILayout.Button("up", GUILayout.Width(34))) MoveSelected(-1);
@@ -439,6 +524,7 @@ namespace CritterCrafter.EditorTools
             float bendDir = EditorGUILayout.Slider(new GUIContent("Bend towards", "Direction of the bend around the shape's own up axis"), CritterMath.Wrap180(s.bendDirection), -180f, 180f);
             float topW = EditorGUILayout.Slider(new GUIContent("Top width (X)", "Size of the top relative to the bottom: 0.5 = half as wide"), 1f - s.topTaper.x, 0.03f, 3f);
             float topD = EditorGUILayout.Slider(new GUIContent("Top depth (Z)", "Size of the top relative to the bottom: 0.5 = half as deep"), 1f - s.topTaper.y, 0.03f, 3f);
+            float detail = EditorGUILayout.Slider(new GUIContent("Detail %", "Fewer triangles on this part only (100 = all of them)"), (1f - s.simplify) * 100f, 5f, 100f);
 
             EditorGUILayout.Space(4);
             var blend = (BlendMode)EditorGUILayout.EnumPopup(new GUIContent("Blend", "Smooth = melts like clay, Hard = keeps its corners, Subtract = cutting tool, Intersect = keep overlap"), s.blend);
@@ -477,6 +563,7 @@ namespace CritterCrafter.EditorTools
                     if (!Mathf.Approximately(topW, 1f - old.topTaper.x)) tt.x = 1f - topW;
                     if (!Mathf.Approximately(topD, 1f - old.topTaper.y)) tt.y = 1f - topD;
                     t.topTaper = tt;
+                    if (!Mathf.Approximately(detail, (1f - old.simplify) * 100f)) t.simplify = 1f - detail / 100f;
                     if (blend != old.blend) t.blend = blend;
                     if (k != old.blendRadius) t.blendRadius = k;
                     if (col != old.color) t.color = col;

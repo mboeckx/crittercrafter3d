@@ -29,14 +29,20 @@ namespace CritterCrafter
             public MeshData outline;      // inverted hull sharing the mesh's skin weights (may be null)
             public Color inkColor = Color.black;
             public int fps = 30;
+            public float scale = 1f;      // multiplies every position (mesh, bones, animation)
+            public Color32[] colors;      // optional vertex colours (COLOR_0)
         }
 
-        const int Float = 5126, UShort = 5123, UInt = 5125;
+        [ThreadStatic] static float _scale;
+        static Vector3 Pos(Vector3 v) => ToGltf(v) * (_scale > 0f ? _scale : 1f);
+
+        const int Float = 5126, UShort = 5123, UInt = 5125, UByte = 5121;
         const int ArrayBuffer = 34962, ElementBuffer = 34963;
 
         public static byte[] Write(Input input)
         {
             var w = new Builder();
+            _scale = input.scale > 0f ? input.scale : 1f;
             var mesh = input.mesh;
             var rig = input.rig;
             int vc = mesh.VertexCount;
@@ -46,6 +52,14 @@ namespace CritterCrafter
             int joints = w.Accessor(JointBytes(input.weights, vc), UShort, vc, "VEC4", ArrayBuffer);
             int weights = w.Accessor(Floats(WeightData(input.weights, vc)), Float, vc, "VEC4", ArrayBuffer);
             var bodyPrim = Primitive(w, mesh, joints, weights, withUv: mesh.uvs != null && mesh.uvs.Length == vc, material: 0);
+            if (input.colors != null && input.colors.Length == vc)
+            {
+                var col = new byte[vc * 4];
+                for (int i = 0; i < vc; i++) { var c = input.colors[i]; col[i * 4] = c.r; col[i * 4 + 1] = c.g; col[i * 4 + 2] = c.b; col[i * 4 + 3] = c.a; }
+                var acc = w.Accessor(col, UByte, vc, "VEC4", ArrayBuffer);
+                ((Dictionary<string, object>)w.accessors[acc])["normalized"] = true;
+                ((Dictionary<string, object>)bodyPrim["attributes"])["COLOR_0"] = acc;
+            }
             var meshes = new List<object> { Obj("name", input.name, "primitives", new List<object> { bodyPrim }) };
             bool hasOutline = input.outline != null && input.outline.VertexCount == vc;
             if (hasOutline)
@@ -76,7 +90,7 @@ namespace CritterCrafter
             for (int i = 0; i < nb; i++)
             {
                 rig.GetLocalRest(i, out var lp, out var lr);
-                nodes.Add(Obj("name", rig.bones[i].name, "translation", Vec(ToGltf(lp)), "rotation", Quat(ToGltf(lr))));
+                nodes.Add(Obj("name", rig.bones[i].name, "translation", Vec(Pos(lp)), "rotation", Quat(ToGltf(lr))));
             }
             var rootJoints = new List<object>();
             for (int i = 0; i < nb; i++)
@@ -88,7 +102,7 @@ namespace CritterCrafter
             }
             var ibm = new float[nb * 16];
             for (int i = 0; i < nb; i++)
-                InverseRigid(ToGltf(rig.bones[i].restPosition), ToGltf(rig.bones[i].restRotation), ibm, i * 16);
+                InverseRigid(Pos(rig.bones[i].restPosition), ToGltf(rig.bones[i].restRotation), ibm, i * 16);
             int ibmAcc = w.Accessor(Floats(ibm), Float, nb, "MAT4", null);
             var jointList = new List<object>();
             for (int i = 0; i < nb; i++) jointList.Add(i);
@@ -152,7 +166,7 @@ namespace CritterCrafter
             Vector3 mn = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue), mx = -mn;
             for (int i = 0; i < vc; i++)
             {
-                var p = ToGltf(m.vertices[i]);
+                var p = Pos(m.vertices[i]);
                 pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z;
                 mn = new Vector3(Math.Min(mn.x, p.x), Math.Min(mn.y, p.y), Math.Min(mn.z, p.z));
                 mx = new Vector3(Math.Max(mx.x, p.x), Math.Max(mx.y, p.y), Math.Max(mx.z, p.z));
@@ -242,7 +256,7 @@ namespace CritterCrafter
                     if (i > 0 && q.x * prev.x + q.y * prev.y + q.z * prev.z + q.w * prev.w < 0) q = new Quaternion(-q.x, -q.y, -q.z, -q.w);
                     prev = q;
                     rot[i * 4] = q.x; rot[i * 4 + 1] = q.y; rot[i * 4 + 2] = q.z; rot[i * 4 + 3] = q.w;
-                    var t = ToGltf(lp + p.offset);
+                    var t = Pos(lp + p.offset);
                     tr[i * 3] = t.x; tr[i * 3 + 1] = t.y; tr[i * 3 + 2] = t.z;
                     sc[i * 3] = p.scale.x; sc[i * 3 + 1] = p.scale.y; sc[i * 3 + 2] = p.scale.z;
                     if (p.offset.sqrMagnitude > 1e-10f) moves = true;

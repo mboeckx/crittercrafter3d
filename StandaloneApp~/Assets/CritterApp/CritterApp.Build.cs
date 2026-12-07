@@ -10,7 +10,11 @@ namespace CritterCrafter.App
     {
         Func<MeshHit?, bool> _placing;
         string _placingLabel;
-        bool _showBasic = true, _showAdvanced, _showEyes = true, _showParts, _showImport, _showDraw, _showMouths = true;
+        bool _showBasic = true, _showAdvanced, _showEyes = true, _showParts, _showImport, _showDraw, _showMouths = true, _showDetail;
+        bool _reuseSize = true;
+        // per shape tile: the shape placed from it last (its id, and a copy in case it is gone)
+        readonly Dictionary<string, int> _lastPlaced = new Dictionary<string, int>();
+        readonly Dictionary<string, ShapeNode> _lastSize = new Dictionary<string, ShapeNode>();
         string _partsName = "My parts";
         int _importResolution = 48;
         string _importPath = "";
@@ -21,9 +25,15 @@ namespace CritterCrafter.App
         void DrawBuild()
         {
             Ui.Section("add parts");
+            if (M.shapes.Count == 0 && M.eyes.Count == 0)
+            {
+                Ui.Note("An empty canvas. Pick a shape below and click in the view to put down the first part.");
+                if (Ui.Btn("or open the sample creature")) ConfirmDiscard(() => NewCritter(true));
+            }
             Ui.Note(_placing != null ? $"Click the creature to place: {_placingLabel.ToLowerInvariant()}. Click the tile again or press esc to stop."
-                                     : "Pick a shape, then click on the creature where it should go. Clicking empty space puts it on top.");
+                                     : "Pick a shape, then click on the creature where it should go. Clicking empty space puts it on top. Shift-click keeps placing.");
             symmetry = Ui.Toggle("symmetry (mirror across the middle)", symmetry);
+            _reuseSize = Ui.Toggle("new shapes take the size of the last one", _reuseSize);
 
             if (Fold(ref _showBasic, "basic shapes")) EntryGrid(ShapeLibrary.Entries.Where(x => x.category == "Basic").ToList());
             if (Fold(ref _showAdvanced, "advanced shapes")) EntryGrid(ShapeLibrary.Entries.Where(x => x.category != "Basic").ToList());
@@ -52,6 +62,8 @@ namespace CritterCrafter.App
             }
             if (Fold(ref _showParts, "saved parts")) DrawPartSets();
             if (Fold(ref _showImport, "import a mesh (.obj)")) DrawImport();
+            if (M.N64 && !_showDetail) N64Summary();
+            if (Fold(ref _showDetail, "mesh detail and Pyrite64 (N64)")) DrawMeshDetail();
 
             DrawPartsList();
             if (SelectedMouth != null) DrawMouthInspector(SelectedMouth);
@@ -89,7 +101,16 @@ namespace CritterCrafter.App
         bool PlaceShape(ShapeLibrary.Entry entry, MeshHit? hit)
         {
             Record("add " + entry.name);
-            var s = CritterOps.PlaceShape(M, entry, hit, DefaultSpawnPoint(), symmetry);
+            ShapeNode sizeFrom = null;
+            if (_reuseSize)
+            {
+                // the last one from this tile as it is now (so resizing it counts), or as it was placed
+                if (_lastPlaced.TryGetValue(entry.name, out int last)) sizeFrom = M.FindShape(last);
+                if (sizeFrom == null) _lastSize.TryGetValue(entry.name, out sizeFrom);
+            }
+            var s = CritterOps.PlaceShape(M, entry, hit, DefaultSpawnPoint(), symmetry, sizeFrom);
+            _lastPlaced[entry.name] = s.id;
+            _lastSize[entry.name] = s.Clone();
             SelectShape(s.id, false);
             Changed();
             return true;
@@ -102,6 +123,106 @@ namespace CritterCrafter.App
             SelectEye(e.id);
             Changed();
             return true;
+        }
+
+        /// <summary>Starts placing copies of the selected parts (or eye): each click on the creature drops one there.</summary>
+        void StartPlacingCopy()
+        {
+            var eye = SelectedEye;
+            if (eye != null)
+            {
+                int eyeId = eye.id;
+                TogglePlacing("copy of " + eye.name, hit => PlaceEyeCopy(eyeId, hit));
+                return;
+            }
+            if (selShapes.Count == 0) { Toast("select the part to copy first (click it, or box-select several)", true); return; }
+            var ids = selShapes.ToList();
+            var first = M.FindShape(ids[0]);
+            TogglePlacing(ids.Count == 1 ? "copy of " + first.name : $"copy of {first.name} + {ids.Count - 1}", hit => PlaceCopy(ids, hit));
+        }
+
+        bool PlaceCopy(List<int> ids, MeshHit? hit)
+        {
+            if (ids.All(id => M.FindShape(id) == null)) { Toast("the part to copy is gone", true); _placing = null; return true; }
+            Record("place copy");
+            var added = CritterOps.PlaceCopies(M, ids, hit, DefaultSpawnPoint(), symmetry);
+            selShapes = added; selEye = -1; selSpline = -1; selMouth = -1;
+            Changed();
+            return true;
+        }
+
+        bool PlaceEyeCopy(int eyeId, MeshHit? hit)
+        {
+            var src = M.FindEye(eyeId);
+            if (src == null) { Toast("the eye to copy is gone", true); _placing = null; return true; }
+            Record("place copy");
+            SelectEye(CritterOps.PlaceEyeCopy(M, src, hit, DefaultSpawnPoint(), symmetry).id);
+            Changed();
+            return true;
+        }
+
+        static readonly string[] N64TextureNames = { "32", "64", "128", "256" };
+
+        void DrawMeshDetail()
+        {
+            Ui.Note("Smoothness is how finely the surface is traced. Fewer triangles then thins the mesh where it is flattest, " +
+                    "for game-ready models. A single part can get less detail of its own: select it and use its detail slider.");
+            GUI.changed = false;
+            int res = Ui.IntSlider("smoothness", (int)M.quality, 32, 200);
+            float fewer = Ui.Slider("fewer triangles %", M.simplify * 100f, 0f, 95f);
+            if (GUI.changed)
+            {
+                Record("mesh detail");
+                M.quality = (MeshQuality)res;
+                M.simplify = Mathf.Clamp(fewer, 0f, 95f) / 100f;
+                Changed(Dragging);
+            }
+            var mesh = _preview.Current?.mesh;
+            if (mesh != null) GUILayout.Label($"{mesh.TriangleCount:N0} triangles, {mesh.VertexCount:N0} vertices" +
+                                              (_preview.Busy ? "  (building...)" : ""), Ui.MutedLabel);
+
+            GUILayout.Space(6);
+            if (M.n64 == null) M.n64 = new N64Settings();
+            var n = M.n64;
+            bool on = Ui.Toggle("Pyrite64 (N64) mode", n.enabled);
+            if (on != n.enabled) { Record("pyrite64 mode"); n.enabled = on; Changed(); }
+            if (!n.enabled)
+            {
+                Ui.Note("Keeps the creature inside what the Pyrite64 engine can draw on an N64: a triangle budget, one bone per vertex, " +
+                        "a small texture, simple eyes and mouths, no ink outline. You see it the way it will export.");
+                return;
+            }
+            GUI.changed = false;
+            int budget = Ui.IntSlider("triangle budget", n.triangleBudget, 150, 5000);
+            int ti = Mathf.Max(0, Array.IndexOf(N64Spec.TextureSizes, n.textureSize));
+            int tex = N64Spec.TextureSizes[Ui.LabeledChoice("texture", ti, N64TextureNames)];
+            bool vcol = Ui.Toggle("paint in vertex colours too", n.vertexColors);
+            float height = Ui.Slider("height (engine units)", n.height, 5f, 2000f);
+            if (GUI.changed)
+            {
+                Record("pyrite64 settings");
+                n.triangleBudget = budget; n.textureSize = tex; n.vertexColors = vcol; n.height = Mathf.Max(1f, height);
+                Changed(Dragging);
+            }
+            N64Checks();
+            Ui.Note("Pyrite64 imports glTF from Blender with fast64 materials: export the .glb, open it in Blender, " +
+                    "give its material a fast64 setup (the texture and vertex colours are already in it), and export it for Pyrite64.");
+        }
+
+        void N64Summary()
+        {
+            var b = _preview.Current;
+            if (b == null || b.mesh == null) return;
+            int tris = b.mesh.TriangleCount;
+            Ui.Note($"Pyrite64 (N64) mode: {tris:N0} of {M.n64.triangleBudget:N0} triangles, texture {b.textureSize} px. Settings under mesh detail.");
+        }
+
+        void N64Checks()
+        {
+            var b = _preview.Current;
+            if (b == null || _preview.Busy) { GUILayout.Label("checking...", Ui.MutedLabel); return; }
+            foreach (var c in b.N64Report())
+                GUILayout.Label((c.ok ? "✓  " : "✗  ") + c.text, c.ok ? Ui.MutedLabel : Ui.Label);
         }
 
         void SelectShape(int id, bool additive)
@@ -277,6 +398,12 @@ namespace CritterCrafter.App
             if (Ui.Btn("mirror")) MirrorSelection();
             if (Ui.Btn("delete")) DeleteSelection();
             GUILayout.EndHorizontal();
+            GUI.enabled = selShapes.Count > 0 || SelectedEye != null;
+            bool placingCopy = _placing != null && _placingLabel != null && _placingLabel.StartsWith("copy of ");
+            if (Ui.Btn(placingCopy ? "stop placing copies" : "place a copy: click where it goes  (ctrl+shift+d)"))
+            {
+                if (placingCopy) _placing = null; else StartPlacingCopy();
+            }
             GUI.enabled = true;
         }
 
@@ -355,6 +482,7 @@ namespace CritterCrafter.App
             float topD = Ui.Slider("top depth (z)", 1f - s.topTaper.y, 0.03f, 3f);
             Ui.Note("Bend curls the shape along its height. Top width/depth scale the top of the shape (1 = same as the bottom, 0.5 = half).");
             if (s.HasDeform && Ui.Btn("straighten")) { bend = 0f; topW = 1f; topD = 1f; GUI.changed = true; }
+            float detail = Ui.Slider("detail %", (1f - s.simplify) * 100f, 5f, 100f);
 
             if (GUI.changed)
             {
@@ -389,6 +517,7 @@ namespace CritterCrafter.App
                     if (!Mathf.Approximately(topW, 1f - old.topTaper.x)) tt.x = 1f - topW;
                     if (!Mathf.Approximately(topD, 1f - old.topTaper.y)) tt.y = 1f - topD;
                     t.topTaper = tt;
+                    if (!Mathf.Approximately(detail, (1f - old.simplify) * 100f)) t.simplify = 1f - Mathf.Clamp(detail, 5f, 100f) / 100f;
                 }
                 foreach (var t in others.Prepend(s)) Sync(t);
                 Changed(Dragging);

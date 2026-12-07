@@ -87,6 +87,8 @@ namespace CritterCrafter
         public int mirrorPartnerId = -1;
         [Tooltip("Bones that may not move this part: turning one of them (or a bone further down its chain) leaves the part where it is")]
         public List<int> lockedBones = new List<int>();
+        [Tooltip("Fewer triangles on this part: 0 = full detail, 0.9 = a tenth of them (added in 0.7)")]
+        [Range(0f, 0.95f)] public float simplify;
         [Tooltip("What this part is (body, head, leg, ...). The auto rig builds bones from these tags.")]
         public PartRole role = PartRole.None;
 
@@ -377,6 +379,11 @@ namespace CritterCrafter
         public StyleSettings style = new StyleSettings();
         public MeshQuality quality = MeshQuality.Normal;
         [Tooltip("Angle above which edges get split normals (hard edges)")] public float hardEdgeAngle = 50f;
+        [Tooltip("Fewer triangles for the whole creature: 0 = all of them, 0.9 = a tenth (added in 0.7)")]
+        [Range(0f, 0.95f)] public float simplify;
+        [Tooltip("Pyrite64 / N64 mode: keeps the creature inside the engine's limits (added in 0.7)")]
+        public N64Settings n64 = new N64Settings();
+        public bool N64 => n64 != null && n64.enabled;
         public int nextId = 1;
 
         public int NewId() => nextId++;
@@ -405,9 +412,27 @@ namespace CritterCrafter
             c.volumes = new List<MeshVolume>(volumes);
             c.blink = blink.Clone();
             c.style = (style ?? new StyleSettings()).Clone();
+            c.n64 = (n64 ?? new N64Settings()).Clone();
             c.paint = new PaintSettings { textureSize = paint.textureSize, dabs = new List<PaintDab>(paint.dabs) };
             return c;
         }
+
+        /// <summary>
+        /// The fraction of each part's triangles to keep, from <see cref="simplify"/> and each shape's own
+        /// setting (parts that are not shapes follow the creature). Null when nothing is reduced.
+        /// </summary>
+        public Func<int, float> KeepFraction(float extra = 0f)
+        {
+            float all = (1f - Clamp01(simplify)) * (1f - Clamp01(extra));
+            var perShape = new Dictionary<int, float>();
+            bool any = all < 0.999f;
+            foreach (var s in shapes)
+                if (s.simplify > 0.001f) { perShape[s.id] = all * (1f - Clamp01(s.simplify)); any = true; }
+            if (!any) return null;
+            return part => perShape.TryGetValue(part, out float k) ? k : all;
+        }
+
+        static float Clamp01(float v) => v < 0f ? 0f : v > 0.95f ? 0.95f : v;
 
         public ShapeNode FindShape(int id) { foreach (var s in shapes) if (s.id == id) return s; return null; }
         public EyeNode FindEye(int id) { foreach (var e in eyes) if (e.id == id) return e; return null; }
