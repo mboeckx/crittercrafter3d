@@ -10,6 +10,8 @@ namespace CritterCrafter.App
     public partial class CritterApp
     {
         MeshQuality _exportQuality = MeshQuality.High;
+        float _exportSimplify;        // extra "fewer triangles" for this export only, on top of the creature's own
+        bool _exportN64;              // export for Pyrite64 even when the mode is off while building
         string _exportName;
         string _lastExportPath;
         bool _exporting;
@@ -26,6 +28,22 @@ namespace CritterCrafter.App
             _exportName = Ui.Text("file name", _exportName);
             int q = Mathf.Max(0, Array.IndexOf(Qualities, _exportQuality));
             _exportQuality = Qualities[Ui.LabeledChoice("mesh quality", q, QualityNames)];
+            _exportSimplify = Ui.Slider("fewer triangles %", _exportSimplify * 100f, 0f, 95f) / 100f;
+            if (M.N64) Ui.Note("Pyrite64 (N64) mode is on: the export keeps its budget and settings (see build > mesh detail).");
+            else _exportN64 = Ui.Toggle("for Pyrite64 (N64): budget, one bone per vertex, small texture", _exportN64);
+            if (!M.N64 && _exportN64)
+            {
+                if (M.n64 == null) M.n64 = new N64Settings();
+                var n = M.n64;
+                bool before = GUI.changed; GUI.changed = false;
+                n.triangleBudget = Ui.IntSlider("triangle budget", n.triangleBudget, 150, 5000);
+                int ti = Mathf.Max(0, Array.IndexOf(N64Spec.TextureSizes, n.textureSize));
+                n.textureSize = N64Spec.TextureSizes[Ui.LabeledChoice("texture", ti, N64TextureNames)];
+                n.height = Mathf.Max(1f, Ui.Slider("height (engine units)", n.height, 5f, 2000f));
+                if (GUI.changed) _dirty = true;   // saved with the creature
+                GUI.changed |= before;
+                Ui.Note("Open the .glb in Blender, give its material a fast64 setup and export it for Pyrite64.");
+            }
             GUILayout.Label($"texture {M.paint.textureSize} x {M.paint.textureSize} (set it in the paint step)", Ui.MutedLabel);
             GUILayout.Space(6);
             GUI.enabled = !_exporting;
@@ -63,6 +81,8 @@ namespace CritterCrafter.App
             if (_exporting) return;
             _exporting = true;
             var snapshot = M.Clone();
+            if (_exportSimplify > 0f) snapshot.simplify = 1f - (1f - snapshot.simplify) * (1f - _exportSimplify);
+            if (_exportN64) snapshot.n64.enabled = true;
             string name = Files.SafeName(string.IsNullOrWhiteSpace(_exportName) ? _name : _exportName);
             int res = (int)_exportQuality, tex = snapshot.paint.textureSize;
             try
@@ -98,7 +118,7 @@ namespace CritterCrafter.App
 
         // ================================================================== dialogs
 
-        enum DialogKind { Open, Save, ConfirmDiscard }
+        enum DialogKind { Open, Save, ConfirmDiscard, Recover }
         DialogKind? _dialog;
         string _dialogName = "";
         string _dialogPath = "";
@@ -117,7 +137,7 @@ namespace CritterCrafter.App
 
         void DrawDialog()
         {
-            float w = 460, h = _dialog == DialogKind.ConfirmDiscard ? 150 : 420;
+            float w = 460, h = _dialog == DialogKind.ConfirmDiscard ? 150 : _dialog == DialogKind.Recover ? 210 : 420;
             var r = new Rect((Ui.Width - w) * 0.5f, (Ui.Height - h) * 0.4f, w, h);
             Ui.Rect(new Rect(r.x + 4, r.y + 5, r.width, r.height), new Color(0, 0, 0, 0.15f));
             GUI.ModalWindow(0x0C417, r, _ => DialogContents(r.size), GUIContent.none, Ui.Window);
@@ -127,7 +147,7 @@ namespace CritterCrafter.App
         {
             var e = Event.current;
             Ui.Rect(new Rect(1, 1, size.x - 2, 2), Ui.Clay);
-            if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape) { _dialog = null; e.Use(); return; }
+            if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape && _dialog != DialogKind.Recover) { _dialog = null; e.Use(); return; }
 
             GUILayout.BeginArea(new Rect(16, 14, size.x - 32, size.y - 28));
             switch (_dialog)
@@ -181,6 +201,9 @@ namespace CritterCrafter.App
                     }
                     break;
                 }
+                case DialogKind.Recover:
+                    DrawRecoverDialog();
+                    break;
                 case DialogKind.ConfirmDiscard:
                     GUILayout.Label("unsaved changes", Ui.Title);
                     Ui.Note($"\"{_name}\" has changes that are not saved. Throw them away?");

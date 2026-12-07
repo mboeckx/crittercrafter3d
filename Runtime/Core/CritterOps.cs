@@ -29,9 +29,11 @@ namespace CritterCrafter
 
         // ------------------------------------------------------------------ parts
 
-        public static ShapeNode PlaceShape(CritterModel m, ShapeLibrary.Entry entry, MeshHit? hit, Vector3 fallback, bool symmetry)
+        /// <param name="sizeFrom">Optional: a shape of the same kind whose size and shape settings the new one takes (see <see cref="CopyDimensions"/>).</param>
+        public static ShapeNode PlaceShape(CritterModel m, ShapeLibrary.Entry entry, MeshHit? hit, Vector3 fallback, bool symmetry, ShapeNode sizeFrom = null)
         {
             var s = entry.create(m);
+            CopyDimensions(sizeFrom, s);
             if (hit.HasValue)
             {
                 var h = hit.Value;
@@ -47,6 +49,102 @@ namespace CritterCrafter
             AddShape(m, s, symmetry);
             return s;
         }
+
+        /// <summary>
+        /// Gives <paramref name="to"/> the size of <paramref name="from"/>: scale, the shape settings (roundness,
+        /// thickness, taper, angle, points, bend, top taper, detail) and a spline's points. Nothing happens when
+        /// either is null or they are different kinds of shape. Position, turn, colour and blend stay.
+        /// </summary>
+        public static void CopyDimensions(ShapeNode from, ShapeNode to)
+        {
+            if (from == null || to == null || from.type != to.type) return;
+            to.scale = from.scale;
+            to.roundness = from.roundness; to.thickness = from.thickness; to.taper = from.taper;
+            to.angle = from.angle; to.count = from.count;
+            to.bend = from.bend; to.bendDirection = from.bendDirection; to.topTaper = from.topTaper;
+            to.blendRadius = from.blendRadius;
+            to.simplify = from.simplify;
+            if (from.type == ShapeType.Spline && from.splinePoints.Count >= 2)
+            {
+                to.splinePoints = new List<SplinePoint>();
+                foreach (var sp in from.splinePoints) to.splinePoints.Add(new SplinePoint(sp.position, sp.radius));
+                to.splineSubdivisions = from.splineSubdivisions;
+            }
+        }
+
+        /// <summary>
+        /// Places copies of existing parts where the creature was clicked. The first shape is the anchor: it
+        /// lands on the hit point, turned so that its up (the way it grows out of the body) follows the surface
+        /// there, and the other shapes keep their place and turn around it. Without a hit the copies go to
+        /// <paramref name="fallback"/> unturned. With symmetry, a copy off the middle gets a mirror partner, and
+        /// only one shape of each selected mirror pair is copied. Returns the new shape ids (not the mirrors).
+        /// </summary>
+        public static List<int> PlaceCopies(CritterModel m, IEnumerable<int> shapeIds, MeshHit? hit, Vector3 fallback, bool symmetry)
+        {
+            var src = new List<ShapeNode>();
+            foreach (var s in shapeIds.Select(m.FindShape).Where(x => x != null))
+            {
+                if (src.Contains(s)) continue;
+                if (symmetry && src.Any(o => o.id == s.mirrorPartnerId)) continue;
+                src.Add(s);
+            }
+            var added = new List<int>();
+            if (src.Count == 0) return added;
+
+            var anchor = src[0];
+            var pivot = anchor.position;
+            var turn = Quaternion.identity;
+            var to = fallback;
+            ShapeNode parent = null;
+            if (hit.HasValue)
+            {
+                var h = hit.Value;
+                var localUp = anchor.type == ShapeType.Spline ? DominantDirection(anchor) : Vector3.up;
+                var up = CritterMath.Rotate(CritterMath.Euler(anchor.rotation), localUp);
+                turn = CritterMath.FromTo(up, h.normal);
+                to = h.point;
+                parent = m.FindShape(h.partId);
+            }
+
+            var remap = new Dictionary<int, int>();
+            foreach (var s in src) remap[s.id] = m.NewId();
+            foreach (var s in src)
+            {
+                var c = s.Clone();
+                c.id = remap[s.id];
+                c.name = BaseName(s.name) + " copy";
+                c.position = to + CritterMath.Rotate(turn, s.position - pivot);
+                c.rotation = CritterMath.ToEuler(CritterMath.Mul(turn, CritterMath.Euler(s.rotation)));
+                c.mirrorPartnerId = -1;
+                c.cutTargets = c.cutTargets.Select(t => remap.TryGetValue(t, out int nt) ? nt : t).ToList();
+                if (parent != null && !src.Contains(parent)) c.boneId = parent.boneId;
+                AddShape(m, c, symmetry);
+                added.Add(c.id);
+            }
+            return added;
+        }
+
+        /// <summary>A copy of an eye placed where the creature was clicked, facing out of the surface (mirrored with symmetry).</summary>
+        public static EyeNode PlaceEyeCopy(CritterModel m, EyeNode src, MeshHit? hit, Vector3 fallback, bool symmetry)
+        {
+            var e = src.Clone();
+            e.id = m.NewId(); e.mirrorPartnerId = -1; e.name = BaseName(src.name);
+            if (hit.HasValue)
+            {
+                var h = hit.Value;
+                var fwd = CritterMath.Rotate(CritterMath.Euler(src.rotation), Vector3.forward);
+                e.rotation = CritterMath.ToEuler(CritterMath.Mul(CritterMath.FromTo(fwd, h.normal), CritterMath.Euler(src.rotation)));
+                e.position = h.point - h.normal * e.size * 0.2f;
+                var parent = m.FindShape(h.partId);
+                if (parent != null) e.boneId = parent.boneId;
+            }
+            else e.position = fallback;
+            AddEye(m, e, symmetry);
+            return e;
+        }
+
+        static string BaseName(string name) =>
+            name.EndsWith(".L") || name.EndsWith(".R") ? name.Substring(0, name.Length - 2) : name;
 
         /// <summary>Adds a new shape to the model, plus a mirrored partner when symmetry is on and it is off the middle.</summary>
         public static void AddShape(CritterModel m, ShapeNode s, bool symmetry)
@@ -117,19 +215,26 @@ namespace CritterCrafter
                 if (parent != null) { e.lidColor = parent.color; e.boneId = parent.boneId; }
             }
             else e.position = fallback;
+            AddEye(m, e, symmetry);
+            return e;
+        }
+
+        /// <summary>Adds an eye, plus a mirrored partner when symmetry is on and it is off the middle.</summary>
+        public static void AddEye(CritterModel m, EyeNode e, bool symmetry)
+        {
             m.eyes.Add(e);
             if (symmetry && System.Math.Abs(e.position.x) > 0.01f)
             {
-                e.name = e.position.x > 0 ? "Eye.L" : "Eye.R";
+                string bn = BaseName(e.name);
+                e.name = bn + (e.position.x > 0 ? ".L" : ".R");
                 var c = e.Clone();
-                c.id = m.NewId(); c.name = e.position.x > 0 ? "Eye.R" : "Eye.L";
+                c.id = m.NewId(); c.name = bn + (e.position.x > 0 ? ".R" : ".L");
                 c.position = MirrorX(e.position); c.rotation = MirrorEuler(e.rotation);
                 c.mirrorPartnerId = e.id; e.mirrorPartnerId = c.id;
                 var b = m.FindBone(e.boneId);
                 if (b != null && b.mirrorPartnerId >= 0) c.boneId = b.mirrorPartnerId;
                 m.eyes.Add(c);
             }
-            return e;
         }
 
         /// <summary>

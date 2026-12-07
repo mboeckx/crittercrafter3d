@@ -103,8 +103,9 @@ namespace CritterCrafter.App
                 ConfirmDiscard(() => { _quitConfirmed = true; Application.Quit(); });
                 return false;
             };
-            SetModel(SampleCritters.Blobby(), null, "Blobby");
+            NewCritter(false);   // start on an empty canvas; the sample is one click away (new > sample)
             StartUpdater();
+            StartRecovery();
         }
 
         void OnDestroy() => _preview?.Dispose();
@@ -147,13 +148,21 @@ namespace CritterCrafter.App
             _anim = null; _clipIndex = 0; _time = 0; _playing = false;
             _paintParts.Clear();
             _framePending = true;
+            _lastPlaced.Clear();
+            if (m.shapes.Count == 0 && m.eyes.Count == 0 && (m.mouths == null || m.mouths.Count == 0))
+            {
+                // nothing to frame yet: look at the spot where the first part will go, over a small floor grid
+                _framePending = false;
+                _vp.Frame(new Bounds(new Vector3(0, 0.5f, 0), Vector3.one * 1.2f));
+                if (_grid != null) { _grid.transform.position = Vector3.zero; _grid.transform.localScale = Vector3.one * 0.1f; }
+            }
             Rebuild(false);
         }
 
         /// <summary>Stores an undo step before a change. Repeats while one drag or edit goes on are merged.</summary>
         void Record(string what)
         {
-            _dirty = true;
+            _dirty = true; _edits++;
             if (_coalesce && what == _lastRecord) return;
             _undo.Add(M.Clone());
             if (_undo.Count > 120) _undo.RemoveAt(0);
@@ -171,7 +180,7 @@ namespace CritterCrafter.App
             to.Add(M.Clone());
             M = from[from.Count - 1];
             from.RemoveAt(from.Count - 1);
-            _coalesce = false; _dirty = true;
+            _coalesce = false; _dirty = true; _edits++;
             selShapes.RemoveAll(id => M.FindShape(id) == null);
             if (SelectedEye == null) selEye = -1;
             if (SelectedMouth == null) selMouth = -1;
@@ -182,7 +191,7 @@ namespace CritterCrafter.App
 
         void Changed(bool draft = false)
         {
-            _dirty = true;
+            _dirty = true; _edits++;
             CritterOps.SyncAllMouths(M);   // mouth bones follow their mouth
             Rebuild(draft);
         }
@@ -235,6 +244,7 @@ namespace CritterCrafter.App
         void Update()
         {
             _preview.Tick();
+            RecoveryTick();
             if (_needsFinalBuild && !Dragging)
             {
                 _needsFinalBuild = false;
@@ -302,6 +312,7 @@ namespace CritterCrafter.App
                 case KeyCode.S when mod: Save(e.shift); break;
                 case KeyCode.O when mod: OpenDialog(DialogKind.Open); break;
                 case KeyCode.N when mod: ConfirmDiscard(() => NewCritter(false)); break;
+                case KeyCode.D when mod && e.shift && _step == Step.Build: StartPlacingCopy(); break;
                 case KeyCode.D when mod && _step == Step.Build: DuplicateSelection(); break;
                 case KeyCode.Delete when _step == Step.Build:
                 case KeyCode.Backspace when _step == Step.Build: DeleteSelection(); break;
@@ -550,11 +561,9 @@ namespace CritterCrafter.App
         void NewCritter(bool sample)
         {
             if (sample) { SetModel(SampleCritters.Blobby(), null, "Blobby"); return; }
+            // an empty canvas: the first shape goes where the view is looking (see DefaultSpawnPoint)
             var m = new CritterModel();
             m.EnsureRootBone();
-            var body = ShapeLibrary.NewShape(m, ShapeType.Egg, "Body");
-            body.position = new Vector3(0, 0.5f, 0); body.scale = new Vector3(0.5f, 0.6f, 0.5f);
-            m.shapes.Add(body);
             SetModel(m, null, "Untitled critter");
         }
 

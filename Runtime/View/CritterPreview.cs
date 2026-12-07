@@ -19,28 +19,21 @@ namespace CritterCrafter
         public int resolution;
         public int textureSize;
 
-        public static CritterBuild Run(CritterModel snapshot, int resolution, int textureSize, CancellationToken ct)
+        /// <param name="draft">A quick build while dragging: skips the triangle reduction.</param>
+        public static CritterBuild Run(CritterModel snapshot, int resolution, int textureSize, CancellationToken ct, bool draft = false)
         {
-            var b = new CritterBuild { snapshot = snapshot, resolution = resolution, textureSize = textureSize };
-            b.scene = new SdfScene(snapshot);
-            // drafts (while dragging) stay at the fast resolution; final builds add detail for thin parts
-            if (resolution > (int)MeshQuality.Draft) b.resolution = resolution = DualContouring.DetailResolution(b.scene, resolution);
-            var body = DualContouring.Build(b.scene, resolution, snapshot.hardEdgeAngle, ct);
-            foreach (var e in snapshot.eyes) if (e.visible) body.Append(EyeMesher.Build(e));
-            if (snapshot.mouths != null) foreach (var mo in snapshot.mouths) if (mo.visible) body.Append(MouthMesher.Build(mo));
-            ct.ThrowIfCancellationRequested();
-            b.mesh = body.VertexCount > 0 ? UvUnwrapper.Unwrap(body, textureSize) : body;
-            ct.ThrowIfCancellationRequested();
-            if (b.mesh.VertexCount > 0)
+            var p = CritterPipeline.Run(snapshot, resolution, textureSize, ct, draft);
+            return new CritterBuild
             {
-                b.canvas = PaintCanvas.Build(b.scene, b.mesh, textureSize);
-                b.canvas.BakeAll(snapshot);
-            }
-            ct.ThrowIfCancellationRequested();
-            b.rig = Rig.Build(snapshot);
-            b.weights = b.mesh.VertexCount > 0 ? Skinning.Compute(snapshot, b.scene, b.mesh, b.rig) : new VertexWeights[0];
-            return b;
+                snapshot = p.snapshot, scene = p.scene, mesh = p.mesh, canvas = p.canvas, rig = p.rig, weights = p.weights,
+                resolution = p.resolution, textureSize = p.textureSize, _built = p,
+            };
         }
+
+        BuiltCritter _built;
+
+        /// <summary>How this build measures up against Pyrite64's limits (see <see cref="N64Spec.Report"/>).</summary>
+        public List<N64Spec.Check> N64Report() => _built.N64Report();
 
         public Mesh CreateUnityMesh(string name) => CreateUnityMesh(mesh, name);
 
@@ -51,7 +44,7 @@ namespace CritterCrafter
         public Mesh CreateOutlineMesh(string name)
         {
             var st = snapshot.style;
-            if (st == null || !st.outline || mesh.VertexCount == 0) return null;
+            if (st == null || !st.outline || mesh.VertexCount == 0 || snapshot.N64) return null;
             float creatureSize = CritterMath.MaxComp(mesh.ComputeBounds().size);
             return CreateUnityMesh(OutlineMesher.Build(mesh, st.OutlineWorldWidth(creatureSize)), name);
         }
@@ -60,19 +53,7 @@ namespace CritterCrafter
         /// The creature as a binary glTF 2.0 file (.glb): skinned mesh, texture, ink outline, the animation
         /// clips and a blink clip. Opens in Blender, Godot, three.js, Unreal and most other tools.
         /// </summary>
-        public byte[] ToGlb(string name)
-        {
-            var st = snapshot.style;
-            MeshData outline = null;
-            if (st != null && st.outline && mesh.VertexCount > 0)
-                outline = OutlineMesher.Build(mesh, st.OutlineWorldWidth(CritterMath.MaxComp(mesh.ComputeBounds().size)));
-            return GltfWriter.Write(new GltfWriter.Input
-            {
-                name = name, model = snapshot, mesh = mesh, weights = weights, rig = rig, outline = outline,
-                inkColor = st != null ? st.inkColor : Color.black,
-                png = canvas != null ? PngWriter.Encode(canvas.ToColor32(), canvas.size, canvas.size) : null,
-            });
-        }
+        public byte[] ToGlb(string name) => _built.ToGlb(name);
 
         /// <summary>The baked texture as PNG bytes (null if there is no mesh).</summary>
         public byte[] ToPng() => canvas != null ? PngWriter.Encode(canvas.ToColor32(), canvas.size, canvas.size) : null;
@@ -171,7 +152,7 @@ namespace CritterCrafter
                 var ct = _cts.Token;
                 _started = DateTime.Now;
                 Status = draft ? "Building (draft)..." : "Building...";
-                _task = Task.Run(() => CritterBuild.Run(snap, res, tex, ct), ct);
+                _task = Task.Run(() => CritterBuild.Run(snap, res, tex, ct, draft), ct);
             }
         }
 

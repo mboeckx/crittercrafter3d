@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0
+- **New shapes take the size of the last one.** Placing a shape from a tile again gives it the size and shape settings (roundness, taper, bend, detail, a spline's points) of the last one placed from that tile, as it is now, so resizing one carries over to the next. On by default; switch it off under *add parts*.
+- **Place a copy**: select a part (or several, or an eye), press *place a copy* (Ctrl+Shift+D in the app) and click the creature. The copy lands there, grows out of the surface the way the original grew out of its own, and with symmetry on it gets a mirror partner. Several selected parts keep their layout around the first one. Shift-click keeps placing.
+- **Fewer triangles**: a creature-wide *fewer triangles* slider (and a *smoothness* slider) under *mesh detail*, a *detail* slider on each shape for a less detailed version of that part only, and an extra *fewer triangles* for one export. The mesh is thinned where it is flattest (edge collapses by least shape change), so it stays closed and on the surface.
+- **Pyrite64 (N64) mode**, for the Pyrite64 engine: a triangle budget for the whole creature (eyes and mouth included), one bone per vertex, a small texture (32 to 256 px, 64 by default) with the paint also in the vertex colours, simple eyes and mouths, no ink outline, and the export sized in engine units so positions keep their precision as 16-bit integers. A checklist shows how the creature measures up while you build it. It can also be switched on for one export only. Pyrite64 imports glTF made in Blender with fast64 materials, so the .glb goes through Blender (give the material a fast64 setup there).
+- **Crash recovery** in the app: unsaved work is written to a recovery file every few seconds, and straight away when an error is logged. After a crash or a forced close, the next start offers to restore it. The file goes when the work is saved or the app closes normally.
+- The app starts on an **empty canvas** (the sample creature is a button away), and *new* starts empty too.
+- Rebuilding large meshes is faster, and triangles with no area (at the poles of eyes) are no longer exported.
+
 ## 0.6.0
 - **Auto updater** in the desktop app. At start (at most twice a day, can be switched off) it looks for a newer release on GitHub and shows a banner: *update now* downloads the zip for your system, the app restarts, and a small script swaps the files once it has closed, then starts the new version. *What's new* opens the release, *skip this version* stops asking about that one. The Export step shows the version and has *check now*. If the app's folder can't be written to, or the release has no download for your system, it opens the release page instead.
 - The app's version now follows `package.json`.

@@ -30,7 +30,10 @@ namespace CritterCrafter
             return Math.Max(quality, Math.Min(Math.Min(needed, quality * 2), cap));
         }
 
-        public static MeshData Build(SdfScene scene, int resolution, float hardEdgeAngle = 50f, CancellationToken ct = default)
+        /// <param name="keep">Optional: the fraction of each part's triangles to keep (see <see cref="MeshDecimator"/>); null keeps all.</param>
+        /// <param name="maxTriangles">Optional cap on the triangle count (the Pyrite64 / N64 budget).</param>
+        public static MeshData Build(SdfScene scene, int resolution, float hardEdgeAngle = 50f, CancellationToken ct = default, Func<int, float> keep = null,
+                                     int maxTriangles = int.MaxValue)
         {
             var mesh = new MeshData();
             if (scene == null || scene.IsEmpty) return mesh;
@@ -157,6 +160,15 @@ namespace CritterCrafter
             int Cell(int x, int y, int z) => x + cx * (y + cy * z);
 
             ct.ThrowIfCancellationRequested();
+            if ((keep != null || maxTriangles < tris.Count / 3) && tris.Count > 0)
+            {
+                var vertPart = new int[cellVerts.Length];
+                Parallel.For(0, cellVerts.Length, new ParallelOptions { CancellationToken = ct }, i => scene.Evaluate(cellVerts[i], out vertPart[i]));
+                MeshDecimator.Reduce(ref cellVerts, tris, vertPart, keep, ct, maxTriangles);
+                // the normals come from the field, so they see the true surface; at a coarse triangle that
+                // reads as a hard edge only where the triangles really turn
+                cell *= 1.5f;
+            }
             BuildFinalMesh(scene, cellVerts, tris, hardEdgeAngle, cell, mesh, ct);
             return mesh;
         }
@@ -289,7 +301,7 @@ namespace CritterCrafter
                 for (int k = 0; k < 3; k++) { int v = tris[f * 3 + k]; inc[start[v] + fill[v]++] = f; }
 
             float cosT = (float)Math.Cos(hardEdgeAngle * Mathf.Deg2Rad);
-            var remap = new Dictionary<long, int>();
+            var remap = new Dictionary<long, int>(tris.Count, MeshDecimator.EdgeHash.Instance);
             var outTris = new int[tris.Count];
             var unitFace = new Vector3[tc];
             for (int f = 0; f < tc; f++) unitFace[f] = Normalize(faceN[f]);
