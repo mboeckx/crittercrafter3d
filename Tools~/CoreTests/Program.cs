@@ -307,6 +307,7 @@ static class Program
 
         NewFeatureTests(outDir);
         TouchIconTests(outDir);
+        MirroredNameTests();
 
         Console.WriteLine("glTF export");
         {
@@ -332,6 +333,23 @@ static class Program
 
         Console.WriteLine(_fail == 0 ? "ALL PASSED" : $"{_fail} FAILED");
         return _fail == 0 ? 0 : 1;
+    }
+
+    static void MirroredNameTests()
+    {
+        Console.WriteLine("Mirrored names");
+        var cases = new (string name, string partner, string want)[]
+        {
+            ("Wing.L", "Arm.R", "Wing.R"), ("Wing.R", "Arm.L", "Wing.L"), ("leg_L", "x", "leg_R"),
+            ("Left ear", "Ear.R", "Right ear"), ("big RIGHT horn", "", "big LEFT horn"),
+            ("Wing", "Arm.R", "Wing.R"), ("Tail", "Tail copy", "Tail"), ("  ", "Arm.R", "Arm.R"),
+            ("Leftover", "Ear.L", "Leftover.L"),
+        };
+        foreach (var (name, partner, want) in cases)
+        {
+            string got = CritterOps.MirroredName(name, partner);
+            Check(got == want, $"\"{name}\" (partner \"{partner}\") mirrors to \"{got}\"" + (got == want ? "" : $", expected \"{want}\""));
+        }
     }
 
     /// <summary>Every touch icon draws something inside its square; a contact sheet goes to ui-icons.png.</summary>

@@ -122,9 +122,20 @@ namespace CritterCrafter.App
             DrawBoneInspector(bone);
         }
 
+        /// <summary>While the part tags are open, a tap or click on a part in the view opens its tag (and lights it up).</summary>
+        bool TagPickAt(bool hasHit, MeshHit hit)
+        {
+            if (!_showTags || !hasHit) return false;
+            var s = M.FindShape(hit.partId);
+            if (s == null || !s.IsAdditive) return false;
+            _tagPicking = s.id;
+            return true;
+        }
+
         void DrawTagList()
         {
-            Ui.Note(Ui.Touch ? "Tap a part to tag it. Mirrored parts get the same tag. Untagged parts bend with the bones near them." : "Click a part to tag it. Mirrored parts get the same tag. Untagged parts bend with the bones near them.");
+            Ui.Note((Ui.Touch ? "Tap a part here or on the creature to tag it" : "Click a part here or on the creature to tag it") +
+                    "; the one you are tagging glows. Mirrored parts get the same tag. Untagged parts bend with the bones near them.");
             foreach (var s in M.shapes.Where(x => x.IsAdditive).ToList())
             {
                 var r = Ui.RowRect(_tagPicking == s.id);
@@ -321,7 +332,11 @@ namespace CritterCrafter.App
             }
             int hit = DrawBones(b => BoneAt(b, posed));
             if (hit >= 0) selBone = hit;
-            else if (!Ui.Touch && LeftDownInView(e)) { selBone = -1; e.Use(); }   // a finger taps to deselect (OnViewTap)
+            else if (!Ui.Touch && LeftDownInView(e))   // a finger taps instead (OnViewTap)
+            {
+                if (!TagPickAt(RaycastCreature(e.mousePosition, out var mh), mh)) selBone = -1;
+                e.Use();
+            }
         }
 
         /// <summary>A stroke in the view that becomes a chain of bones.</summary>

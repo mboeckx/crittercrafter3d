@@ -543,7 +543,9 @@ namespace CritterCrafter.App
                     else if (!_multiSelect) { selShapes.Clear(); selEye = -1; selSpline = -1; selMouth = -1; }
                     return;
                 case Step.Skeleton:
-                    if (!_boneDraw) selBone = -1;   // a tap on a dot selects it before this (see DrawBones)
+                    if (_boneDraw) return;
+                    if (TagPickAt(hasHit, hit)) return;
+                    selBone = -1;   // a tap on a dot selects it before this (see DrawBones)
                     return;
                 case Step.Paint:
                     if (!hasHit) return;

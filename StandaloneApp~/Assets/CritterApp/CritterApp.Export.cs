@@ -127,7 +127,7 @@ namespace CritterCrafter.App
 
         // ================================================================== dialogs
 
-        enum DialogKind { Open, Save, ConfirmDiscard, Recover }
+        enum DialogKind { Open, Save, ConfirmDiscard, Recover, Rename }
         DialogKind? _dialog;
         string _dialogName = "";
         string _dialogPath = "";
@@ -146,13 +146,14 @@ namespace CritterCrafter.App
 
         void DrawDialog()
         {
-            float w = 460, h = _dialog == DialogKind.ConfirmDiscard ? 150 : _dialog == DialogKind.Recover ? 210 : 420;
+            float w = 460, h = _dialog == DialogKind.ConfirmDiscard ? 150 : _dialog == DialogKind.Recover ? 210 : _dialog == DialogKind.Rename ? 200 : 420;
             if (Ui.Touch)
             {
                 w = Mathf.Min(480f, Ui.Width - 16f);
-                h = _dialog == DialogKind.ConfirmDiscard ? 200 : _dialog == DialogKind.Recover ? 300 : Mathf.Min(560f, Ui.Height - 40f);
+                h = _dialog == DialogKind.ConfirmDiscard ? 200 : _dialog == DialogKind.Recover ? 300 : _dialog == DialogKind.Rename ? 300 : Mathf.Min(560f, Ui.Height - 40f);
             }
             var r = new Rect((Ui.Width - w) * 0.5f, (Ui.Height - h) * 0.4f, w, h);
+            if (Ui.Touch && _dialog == DialogKind.Rename) r.y = _safe.y + 8f;   // above the keyboard
             Ui.Rect(new Rect(r.x + 4, r.y + 5, r.width, r.height), new Color(0, 0, 0, 0.15f));
             GUI.ModalWindow(0x0C417, r, _ => DialogContents(r.size), GUIContent.none, Ui.Window);
         }
@@ -229,6 +230,9 @@ namespace CritterCrafter.App
                 }
                 case DialogKind.Recover:
                     DrawRecoverDialog();
+                    break;
+                case DialogKind.Rename:
+                    DrawRenameDialog();
                     break;
                 case DialogKind.ConfirmDiscard:
                     GUILayout.Label("unsaved changes", Ui.Title);

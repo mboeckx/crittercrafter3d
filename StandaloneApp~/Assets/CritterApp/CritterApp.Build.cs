@@ -359,7 +359,7 @@ namespace CritterCrafter.App
         void DrawPartsList()
         {
             Ui.Section($"parts ({M.shapes.Count + M.eyes.Count + M.mouths.Count})");
-            Ui.Note("Order matters: each shape blends into, or cuts, the ones above it.");
+            Ui.Note("Order matters: each shape blends into, or cuts, the ones above it. " + (Ui.Touch ? "The pencil renames a part." : "Double-click a part to rename it."));
             foreach (var s in M.shapes.ToList())
             {
                 bool sel = selShapes.Contains(s.id);
@@ -372,7 +372,12 @@ namespace CritterCrafter.App
                 GUI.Label(new Rect(r.xMax - 60, r.y, 54, r.height), tag, Ui.Tag);
                 Ui.Tag.normal.textColor = old;
                 if (Ui.Clicked(eye)) { Record("visibility"); s.visible = !s.visible; Changed(); }
-                else if (Ui.Clicked(r)) SelectShape(s.id, Event.current.shift || Event.current.control || Event.current.command || _multiSelect);
+                else if (RenameTapped(r)) OpenRename(RenameKind.Shape, s.id);
+                else if (Ui.Clicked(r))
+                {
+                    if (Event.current.clickCount >= 2) OpenRename(RenameKind.Shape, s.id);
+                    else SelectShape(s.id, Event.current.shift || Event.current.control || Event.current.command || _multiSelect);
+                }
             }
             foreach (var e in M.eyes.ToList())
             {
@@ -382,7 +387,8 @@ namespace CritterCrafter.App
                 GUI.Label(NameIn(r), e.name, Ui.RowLabel);
                 GUI.Label(new Rect(r.xMax - 60, r.y, 54, r.height), "eye", Ui.Tag);
                 if (Ui.Clicked(vis)) { Record("visibility"); e.visible = !e.visible; Changed(); }
-                else if (Ui.Clicked(r)) SelectEye(e.id);
+                else if (RenameTapped(r)) OpenRename(RenameKind.Eye, e.id);
+                else if (Ui.Clicked(r)) { if (Event.current.clickCount >= 2) OpenRename(RenameKind.Eye, e.id); else SelectEye(e.id); }
             }
             foreach (var mo in M.mouths.ToList())
             {
@@ -392,7 +398,8 @@ namespace CritterCrafter.App
                 GUI.Label(NameIn(r), mo.name, Ui.RowLabel);
                 GUI.Label(new Rect(r.xMax - 60, r.y, 54, r.height), "mouth", Ui.Tag);
                 if (Ui.Clicked(vis)) { Record("visibility"); mo.visible = !mo.visible; Changed(); }
-                else if (Ui.Clicked(r)) SelectMouth(mo.id);
+                else if (RenameTapped(r)) OpenRename(RenameKind.Mouth, mo.id);
+                else if (Ui.Clicked(r)) { if (Event.current.clickCount >= 2) OpenRename(RenameKind.Mouth, mo.id); else SelectMouth(mo.id); }
             }
             bool any = selShapes.Count > 0 || SelectedEye != null || SelectedMouth != null;
             GUI.enabled = any;
@@ -444,8 +451,17 @@ namespace CritterCrafter.App
             return hit;
         }
 
+        /// <summary>The pencil at the end of a parts row on a touch screen (a mouse double-clicks the row instead).</summary>
+        static bool RenameTapped(Rect row)
+        {
+            if (!Ui.Touch) return false;
+            var pen = new Rect(row.xMax - 104, row.y, 40, row.height);
+            Ui.Icon(pen, UiIcon.Pencil, Ui.Muted, 18f);
+            return Ui.Clicked(pen);
+        }
+
         static Rect SwatchIn(Rect r) => Ui.Touch ? new Rect(r.x + 42, r.center.y - 7, 14, 14) : new Rect(r.x + 24, r.y + 6, 10, 10);
-        static Rect NameIn(Rect r) => Ui.Touch ? new Rect(r.x + 64, r.y, r.width - 130, r.height) : new Rect(r.x + 40, r.y, r.width - 100, r.height);
+        static Rect NameIn(Rect r) => Ui.Touch ? new Rect(r.x + 64, r.y, r.width - 172, r.height) : new Rect(r.x + 40, r.y, r.width - 100, r.height);
 
         void MoveSelected(int dir)
         {
@@ -496,7 +512,9 @@ namespace CritterCrafter.App
             Ui.Section(others.Count > 0 ? $"shape: {s.name} (+{others.Count})" : "shape: " + s.name);
             if (others.Count > 0) Ui.Note("Changes go to every selected shape that has the setting.");
             GUI.changed = false;
-            string name = Ui.Text("name", s.name);
+            string name = s.name;
+            if (Ui.Touch) { if (Ui.BoxButton("name", s.name)) OpenRename(RenameKind.Shape, s.id); }
+            else name = Ui.Text("name", s.name);
             var oldRot = CritterMath.Wrap180(s.rotation);
             var pos = Ui.Vec3("position", s.position);
             var rot = Ui.Vec3("rotation", oldRot);
@@ -664,7 +682,9 @@ namespace CritterCrafter.App
         {
             Ui.Section("eye: " + e.name);
             GUI.changed = false;
-            string name = Ui.Text("name", e.name);
+            string name = e.name;
+            if (Ui.Touch) { if (Ui.BoxButton("name", e.name)) OpenRename(RenameKind.Eye, e.id); }
+            else name = Ui.Text("name", e.name);
             var pos = Ui.Vec3("position", e.position);
             var rot = Ui.Vec3("looks", CritterMath.Wrap180(e.rotation));
             float size = Ui.Slider("size", e.size, 0.01f, 1f);
@@ -699,7 +719,9 @@ namespace CritterCrafter.App
             Ui.Section("mouth: " + m.name);
             Ui.Note("This is the mouth at rest. Talking, screaming and grinning are posed in the animate step.");
             GUI.changed = false;
-            string name = Ui.Text("name", m.name);
+            string name = m.name;
+            if (Ui.Touch) { if (Ui.BoxButton("name", m.name)) OpenRename(RenameKind.Mouth, m.id); }
+            else name = Ui.Text("name", m.name);
             var pos = Ui.Vec3("position", m.position);
             var rot = Ui.Vec3("faces", CritterMath.Wrap180(m.rotation));
             float size = Ui.LogSlider("width", m.size, 0.02f, 2f);

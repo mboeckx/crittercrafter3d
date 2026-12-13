@@ -109,7 +109,7 @@ namespace CritterCrafter.App
         public static void BeginFrame()
         {
             Ensure();
-            _field_n = 0;
+            _field_n = 0; _text_n = 0;
             if (Touch)
             {
                 // logical pixels follow the screen density (like Android's dp), times the chosen size,
@@ -574,6 +574,19 @@ namespace CritterCrafter.App
         {
             Ensure();
             string key = "ccf" + (_field_n++);
+            if (UseKeyboard)
+            {
+                // phones: the system keyboard, with the number shown live in the box
+                string text = FormatNumber(value);
+                var r = GUILayoutUtility.GetRect(new GUIContent(text), _field, o);
+                string typed = KeyboardBox(r, text, key, TouchScreenKeyboardType.NumbersAndPunctuation, null);
+                if (typed != text && float.TryParse(typed.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out float tv))
+                {
+                    GUI.changed = true;
+                    return tv;
+                }
+                return value;
+            }
             bool focused = GUI.GetNameOfFocusedControl() == key;
             string shown = focused && _editing.TryGetValue(key, out var t) ? t : value.ToString(Math.Abs(value) >= 100 ? "0.#" : Math.Abs(value) < 0.01f && value != 0f ? "0.#####" : "0.###", CultureInfo.InvariantCulture);
             GUI.SetNextControlName(key);
@@ -609,13 +622,110 @@ namespace CritterCrafter.App
             return v;
         }
 
-        public static string Text(string label, string value)
+        public static string Text(string label, string value, string key = null)
         {
+            Ensure();
             GUILayout.BeginHorizontal();
             if (label != null) GUILayout.Label(label, _label, GUILayout.Width(LabelW), GUILayout.Height(Touch ? 42 : 20));
-            value = GUILayout.TextField(value ?? "", _field);
+            if (UseKeyboard)
+            {
+                var r = GUILayoutUtility.GetRect(10, _field.fixedHeight > 0 ? _field.fixedHeight : 38, GUILayout.ExpandWidth(true));
+                string typed = KeyboardBox(r, value ?? "", key ?? "cct" + label + "#" + (_text_n++), TouchScreenKeyboardType.Default, label);
+                if (typed != (value ?? "")) { GUI.changed = true; value = typed; }
+            }
+            else value = GUILayout.TextField(value ?? "", _field);
             GUILayout.EndHorizontal();
             return value;
+        }
+
+        static string FormatNumber(float value) =>
+            value.ToString(Math.Abs(value) >= 100 ? "0.#" : Math.Abs(value) < 0.01f && value != 0f ? "0.#####" : "0.###", CultureInfo.InvariantCulture);
+
+        // ------------------------------------------------------------------ the phone's keyboard
+
+        static TouchScreenKeyboard _kb;
+        static string _kbKey, _kbOriginal;
+        static int _text_n;
+
+        /// <summary>
+        /// Text boxes on a phone: IMGUI's own text field doesn't reliably reach the system keyboard, so a tap
+        /// opens it directly and the box shows what is being typed, live.
+        /// </summary>
+        static bool UseKeyboard => Touch && TouchScreenKeyboard.isSupported;
+
+        /// <summary>True while the system keyboard is up for one of these boxes.</summary>
+        public static bool KeyboardOpen => _kb != null && _kbKey != null;
+
+        /// <summary>
+        /// A box that opens the system keyboard when tapped. Returns the text as it stands: what is being typed
+        /// while the keyboard is up, the original again if it was cancelled. <paramref name="key"/> names the box
+        /// from frame to frame.
+        /// </summary>
+        public static string KeyboardBox(Rect r, string value, string key, TouchScreenKeyboardType type, string placeholder)
+        {
+            Ensure();
+            bool active = _kb != null && _kbKey == key;
+            if (active)
+            {
+                var status = _kb.status;
+                if (status == TouchScreenKeyboard.Status.Visible) value = _kb.text ?? "";
+                else
+                {
+                    // finished: done or tapped away keeps the text, back throws it away
+                    value = status == TouchScreenKeyboard.Status.Canceled ? _kbOriginal : _kb.text ?? value;
+                    _kb = null; _kbKey = null;
+                    active = false;
+                }
+            }
+            if (Event.current.type == EventType.Repaint)
+            {
+                RoundRect(r, active ? Clay : KeyEdge);
+                RoundRect(new Rect(r.x + (active ? 2 : 1), r.y + (active ? 2 : 1), r.width - (active ? 4 : 2), r.height - (active ? 4 : 2)), FieldBg);
+                var st = new GUIStyle(_label) { alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip };
+                bool empty = string.IsNullOrEmpty(value);
+                if (empty) { st = new GUIStyle(_muted) { alignment = TextAnchor.MiddleLeft }; }
+                GUI.Label(new Rect(r.x + 8, r.y, r.width - 12, r.height), empty ? placeholder ?? "" : value, st);
+            }
+            if (Tap(r))
+            {
+                _kb = TouchScreenKeyboard.Open(value ?? "", type, false, false, false, false, placeholder ?? "");
+                _kbKey = key; _kbOriginal = value;
+            }
+            return value;
+        }
+
+        /// <summary>Opens the keyboard for the box named <paramref name="key"/> straight away (a dialog that is all about typing).</summary>
+        public static void OpenKeyboard(string key, string value, string placeholder)
+        {
+            if (!UseKeyboard) return;
+            _kb = TouchScreenKeyboard.Open(value ?? "", TouchScreenKeyboardType.Default, false, false, false, false, placeholder ?? "");
+            _kbKey = key; _kbOriginal = value;
+        }
+
+        /// <summary>A box showing <paramref name="text"/> that looks like a text box; true when tapped (or clicked).</summary>
+        public static bool BoxButton(string label, string text)
+        {
+            Ensure();
+            GUILayout.BeginHorizontal();
+            if (label != null) GUILayout.Label(label, _label, GUILayout.Width(LabelW), GUILayout.Height(Touch ? 42 : 20));
+            var r = GUILayoutUtility.GetRect(10, Touch ? 38 : 20, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint)
+            {
+                RoundRect(r, KeyEdge);
+                RoundRect(new Rect(r.x + 1, r.y + 1, r.width - 2, r.height - 2), FieldBg);
+                GUI.Label(new Rect(r.x + 8, r.y, r.width - 40, r.height), text, new GUIStyle(_label) { alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip });
+                Icon(new Rect(r.xMax - 30, r.y, 26, r.height), UiIcon.Pencil, Muted, Touch ? 16f : 12f);
+            }
+            bool hit = Clicked(r);
+            GUILayout.EndHorizontal();
+            return hit;
+        }
+
+        /// <summary>Closes the keyboard (the box keeps what was typed).</summary>
+        public static void CloseKeyboard()
+        {
+            if (_kb != null) _kb.active = false;
+            _kb = null; _kbKey = null;
         }
 
         /// <summary>A square check box drawn in the palette, followed by its label.</summary>

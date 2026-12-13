@@ -272,6 +272,7 @@ namespace CritterCrafter.App
             }
             else _vp.Area = new Rect(PanelW, TopBarH, Mathf.Max(10, Ui.Width - PanelW), Mathf.Max(10, Ui.Height - TopBarH - FooterH));
             _vp.Apply();
+            GlowTick();
         }
 
         void OnGUI()
