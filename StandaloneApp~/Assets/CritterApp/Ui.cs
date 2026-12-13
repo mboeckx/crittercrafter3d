@@ -134,9 +134,12 @@ namespace CritterCrafter.App
             var e = Event.current;
             if (e.type == EventType.MouseDown)
             {
-                // where every press starts, in window coordinates, so a tap can be told from a drag
-                _pressStart = e.mousePosition; _pressAt = Time.unscaledTime;
+                // a new press: nothing has scrolled, slid or tapped yet. Where it started is recorded by each
+                // control that sees it, in that control's own coordinates (at this point, outside every group,
+                // the mouse position need not be in the same space as inside the panel or a window).
+                _pressAt = Time.unscaledTime;
                 _pressCancelled = _pressClaimed = false;
+                _tapArmed = false;
                 _scrollKey = -1; _scrolling = false;
             }
             if (e.type == EventType.Repaint)
@@ -752,7 +755,10 @@ namespace CritterCrafter.App
 
         // ================================================================== touch
 
-        static Vector2 _pressStart;        // where the current press started, window coordinates
+        static Vector2 _tapDown;           // where the current press started, as a Tap saw it (window coordinates)
+        static bool _tapArmed;             // a Tap saw the press start inside its rect
+        static Vector2 _scrollStart;       // where the current press started, as the scroll area saw it
+        static float _slideStartX;         // where the current press started, as the slider saw it
         static float _pressAt;
         static bool _pressCancelled;       // the press became a scroll (or a gesture): it is no tap
         static bool _pressClaimed;         // a control took the press (a slider sliding): it can't become a scroll
@@ -777,9 +783,17 @@ namespace CritterCrafter.App
         public static bool Tap(Rect r)
         {
             var e = Event.current;
-            if (e.type != EventType.MouseUp || e.button != 0 || !r.Contains(e.mousePosition) || _pressCancelled) return false;
-            var start = _pressStart - ClipOffset();
+            if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
+            {
+                // the press and the release are measured in the same group, so they compare even when
+                // this group's offset from the window is not known exactly
+                _tapDown = ToWindow(e.mousePosition); _tapArmed = true;
+                return false;
+            }
+            if (e.type != EventType.MouseUp || e.button != 0 || !_tapArmed || _pressCancelled || !r.Contains(e.mousePosition)) return false;
+            var start = _tapDown - ClipOffset();
             if (!r.Contains(start) || (e.mousePosition - start).magnitude > 16f) return false;
+            _tapArmed = false;
             e.Use();
             return true;
         }
@@ -797,12 +811,12 @@ namespace CritterCrafter.App
             switch (e.type)
             {
                 case EventType.MouseDown when e.button == 0 && area.Contains(e.mousePosition):
-                    _scrollKey = key; _scrollVel = 0f; _lastDrag = win; _lastDragAt = Time.unscaledTime;
+                    _scrollKey = key; _scrollVel = 0f; _lastDrag = _scrollStart = win; _lastDragAt = Time.unscaledTime;
                     break;
                 case EventType.MouseDrag when _scrollKey == key:
                     if (!_scrolling && !_pressClaimed)
                     {
-                        var d = win - _pressStart;
+                        var d = win - _scrollStart;
                         if (Mathf.Abs(d.y) > 10f && Mathf.Abs(d.y) > Mathf.Abs(d.x) * 1.2f)
                         {
                             // it is a scroll: whatever control the finger landed on lets go
@@ -862,12 +876,12 @@ namespace CritterCrafter.App
             switch (e.GetTypeForControl(id))
             {
                 case EventType.MouseDown when e.button == 0 && r.Contains(e.mousePosition):
-                    GUIUtility.hotControl = id; _sliding = false; _slideStartT = t;
+                    GUIUtility.hotControl = id; _sliding = false; _slideStartT = t; _slideStartX = ToWindow(e.mousePosition).x;
                     e.Use();
                     break;
                 case EventType.MouseDrag when GUIUtility.hotControl == id:
                 {
-                    float dx = ToWindow(e.mousePosition).x - _pressStart.x;
+                    float dx = ToWindow(e.mousePosition).x - _slideStartX;
                     if (!_sliding && Mathf.Abs(dx) > 6f) { _sliding = true; _pressClaimed = true; }
                     if (_sliding) { t = Mathf.Clamp01(_slideStartT + dx / Mathf.Max(1f, x1 - x0)); changed = true; }
                     e.Use();
@@ -928,12 +942,12 @@ namespace CritterCrafter.App
             switch (e.GetTypeForControl(id))
             {
                 case EventType.MouseDown when e.button == 0 && r.Contains(e.mousePosition):
-                    GUIUtility.hotControl = id; _sliding = false;
+                    GUIUtility.hotControl = id; _sliding = false; _slideStartX = ToWindow(e.mousePosition).x;
                     _rangeHi = Mathf.Abs(e.mousePosition.x - X(hi)) < Mathf.Abs(e.mousePosition.x - X(lo));
                     e.Use();
                     break;
                 case EventType.MouseDrag when GUIUtility.hotControl == id:
-                    if (!_sliding && Mathf.Abs(ToWindow(e.mousePosition).x - _pressStart.x) > 6f) { _sliding = true; _pressClaimed = true; }
+                    if (!_sliding && Mathf.Abs(ToWindow(e.mousePosition).x - _slideStartX) > 6f) { _sliding = true; _pressClaimed = true; }
                     if (_sliding) { if (_rangeHi) hi = V(e.mousePosition.x); else lo = V(e.mousePosition.x); GUI.changed = true; }
                     e.Use();
                     break;
