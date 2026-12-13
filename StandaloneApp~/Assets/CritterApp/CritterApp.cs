@@ -94,8 +94,18 @@ namespace CritterCrafter.App
 
             Ui.SetDark(PlayerPrefs.GetInt("dark-mode", 0) == 1);
             ApplyTheme();
-            Ui.UserScale = Ui.Scale = PlayerPrefs.HasKey("ui-scale") ? PlayerPrefs.GetFloat("ui-scale")
-                     : Mathf.Clamp(Mathf.Round((Screen.dpi > 0 ? Screen.dpi / 96f : 1f) * 4f) / 4f, 1f, 2f);
+            // phones and tablets get the touch layout; --touch-ui (or the editor menu toggle) tries it on a desktop
+            Ui.SetTouch(Application.isMobilePlatform || Array.IndexOf(Environment.GetCommandLineArgs(), "--touch-ui") >= 0
+                        || PlayerPrefs.GetInt("touch-ui", 0) == 1);
+            _vp.TouchMode = Ui.Touch;
+            if (Ui.Touch)
+            {
+                Input.multiTouchEnabled = true;
+                Ui.UserScale = PlayerPrefs.GetFloat(TouchScaleKey, 1f);
+            }
+            else
+                Ui.UserScale = Ui.Scale = PlayerPrefs.HasKey("ui-scale") ? PlayerPrefs.GetFloat("ui-scale")
+                         : Mathf.Clamp(Mathf.Round((Screen.dpi > 0 ? Screen.dpi / 96f : 1f) * 4f) / 4f, 1f, 2f);
             Files.EnsureFolders();
             Application.wantsToQuit += () =>
             {
@@ -164,6 +174,7 @@ namespace CritterCrafter.App
         {
             _dirty = true; _edits++;
             if (_coalesce && what == _lastRecord) return;
+            _undoPushes++;
             _undo.Add(M.Clone());
             if (_undo.Count > 120) _undo.RemoveAt(0);
             _redo.Clear();
@@ -202,7 +213,7 @@ namespace CritterCrafter.App
             if (draft) _needsFinalBuild = true;
         }
 
-        bool Dragging => GUIUtility.hotControl != 0 || _gizmo.Dragging || _strokeActive;
+        bool Dragging => GUIUtility.hotControl != 0 || _gizmo.Dragging || _strokeActive || _gesture;
 
         Bounds _meshBounds;
 
@@ -253,7 +264,13 @@ namespace CritterCrafter.App
             if (_step == Step.Animate) AnimateTick();
             else if (SwingTick()) { }
             else if (_posed) { _preview.ApplyPose(null, null); _posed = false; }
-            _vp.Area = new Rect(PanelW, TopBarH, Mathf.Max(10, Ui.Width - PanelW), Mathf.Max(10, Ui.Height - TopBarH - FooterH));
+            if (Ui.Touch)
+            {
+                TouchLayout();
+                _vp.Area = new Rect(_viewRect.x, _viewRect.y, Mathf.Max(10, _viewRect.width), Mathf.Max(10, _viewRect.height));
+                GestureTick();
+            }
+            else _vp.Area = new Rect(PanelW, TopBarH, Mathf.Max(10, Ui.Width - PanelW), Mathf.Max(10, Ui.Height - TopBarH - FooterH));
             _vp.Apply();
         }
 
@@ -269,6 +286,14 @@ namespace CritterCrafter.App
                 DrawFrame(false);
                 Ui.Rect(new Rect(0, 0, Ui.Width, Ui.Height), new Color(0.17f, 0.15f, 0.13f, 0.35f));
                 DrawDialog();
+                Ui.EndFrame();
+                return;
+            }
+            if (Ui.Touch && _menuOpen)
+            {
+                DrawFrame(false);
+                DrawTouchMenu();
+                Ui.EndFrame();
                 return;
             }
 
@@ -283,10 +308,12 @@ namespace CritterCrafter.App
                 GUIUtility.ExitGUI();
             }
             _picker.OnGUI(false);
+            Ui.EndFrame();
         }
 
         void DrawFrame(bool interactive)
         {
+            if (Ui.Touch) { DrawTouchFrame(interactive); return; }
             var top = new Rect(0, 0, Ui.Width, TopBarH);
             var panel = new Rect(0, TopBarH, PanelW, Ui.Height - TopBarH);
             DrawTopBar(top);
@@ -322,6 +349,7 @@ namespace CritterCrafter.App
                 case KeyCode.Y: _gizmoMode = Gizmo.Mode.All; break;
                 case KeyCode.B when _step == Step.Build: _boxSelect = !_boxSelect; break;
                 case KeyCode.F: FrameCreature(); break;
+                case KeyCode.Escape when Ui.Touch: BackPressed(); break;   // Android's back button
                 case KeyCode.Escape: _placing = null; break;
                 case KeyCode.LeftBracket: ScaleBrush(0.85f); break;
                 case KeyCode.RightBracket: ScaleBrush(1.18f); break;
@@ -343,7 +371,7 @@ namespace CritterCrafter.App
         void GoTo(Step s)
         {
             if (s == _step) return;
-            _placing = null; _playing = false;
+            _placing = null; _playing = false; _eyedropper = _pickParts = false;
             if (_step == Step.Animate) { _preview.ApplyPose(null, null); _posed = false; }
             _step = s;
             if (s == Step.Animate) { EnsureAnimState(); SamplePose(); ApplyCurrentPose(); }
@@ -415,6 +443,12 @@ namespace CritterCrafter.App
 
         void SetUiScale(float s)
         {
+            if (Ui.Touch)
+            {
+                Ui.UserScale = Mathf.Clamp(Mathf.Round(s * 20f) / 20f, 0.8f, 1.5f);
+                PlayerPrefs.SetFloat(TouchScaleKey, Ui.UserScale);
+                return;
+            }
             Ui.UserScale = Mathf.Clamp(Mathf.Round(s * 4f) / 4f, 1f, 2f);
             PlayerPrefs.SetFloat("ui-scale", Ui.UserScale);
         }
@@ -427,13 +461,25 @@ namespace CritterCrafter.App
             int s = Ui.Steps(steps, (int)_step, StepNames);
             if (s != (int)_step) GoTo((Step)s);
 
-            var body = new Rect(r.x, steps.yMax + 4, r.width - 1, r.height - StepsH - 8);
+            DrawPanelBody(new Rect(r.x, steps.yMax + 4, r.width - 1, r.height - StepsH - 8));
+        }
+
+        /// <summary>The current step's controls, scrolling (by finger in touch mode), in <paramref name="body"/>.</summary>
+        void DrawPanelBody(Rect body)
+        {
             _panelOrigin = body.position;
+            _contentW = body.width - 24 - (Ui.Touch ? 6 : 14);
+            Ui.ContentWidth = _contentW;
             GUILayout.BeginArea(body);
-            _scroll = GUILayout.BeginScrollView(_scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
+            if (Ui.Touch)
+            {
+                Ui.DragScroll(1, new Rect(0, 0, body.width, body.height), ref _scroll, _panelContentH - body.height);
+                _scroll = GUILayout.BeginScrollView(_scroll, false, false, GUIStyle.none, GUIStyle.none);
+            }
+            else _scroll = GUILayout.BeginScrollView(_scroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar);
             GUILayout.BeginHorizontal();
             GUILayout.Space(12);
-            GUILayout.BeginVertical(GUILayout.Width(body.width - 24 - 14));
+            GUILayout.BeginVertical(GUILayout.Width(_contentW));
             switch (_step)
             {
                 case Step.Build: DrawBuild(); break;
@@ -443,14 +489,16 @@ namespace CritterCrafter.App
                 case Step.Paint: DrawPaint(); break;
                 case Step.Export: DrawExport(); break;
             }
-            GUILayout.Space(20);
+            GUILayout.Space(Ui.Touch ? 40 : 20);
             GUILayout.EndVertical();
+            if (Event.current.type == EventType.Repaint) _panelContentH = GUILayoutUtility.GetLastRect().height;
             GUILayout.EndHorizontal();
             GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
 
-        float ContentWidth => PanelW - 24 - 14;
+        float _contentW = 300f, _panelContentH;
+        float ContentWidth => _contentW;
         Vector2 _panelOrigin;
 
         void DrawFooter(Rect r)
@@ -504,10 +552,23 @@ namespace CritterCrafter.App
             if (!interactive) { DrawOverlays(false); return; }
             bool over = area.Contains(e.mousePosition) && !(_picker.IsOpen && _picker.Rect.Contains(e.mousePosition));
             if (over && e.type == EventType.MouseDown) GUIUtility.keyboardControl = 0; // leave text boxes so shortcuts work
+            if (Ui.Touch)
+            {
+                // two fingers move the camera: the view's tools see none of it
+                if (_gesture && e.isMouse) { e.Use(); return; }
+                if (over && e.type == EventType.MouseDown) MarkPress();
+                if (e.type != EventType.Repaint) TouchViewControls();
+                if (e.type == EventType.Used) return;
+            }
             // tools first (they use the left button), then the camera
             if (over || e.type == EventType.Repaint || e.type == EventType.Layout || Dragging || e.rawType == EventType.MouseUp)
                 DrawOverlays(true);
             if (e.type != EventType.Used) _vp.HandleInput();
+            if (Ui.Touch)
+            {
+                if (_vp.TakeTap(out var tap)) OnViewTap(tap);
+                if (e.type == EventType.Repaint) TouchViewControls();
+            }
         }
 
         void DrawOverlays(bool input)

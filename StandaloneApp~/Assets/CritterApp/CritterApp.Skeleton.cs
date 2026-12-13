@@ -124,7 +124,7 @@ namespace CritterCrafter.App
 
         void DrawTagList()
         {
-            Ui.Note("Click a part to tag it. Mirrored parts get the same tag. Untagged parts bend with the bones near them.");
+            Ui.Note(Ui.Touch ? "Tap a part to tag it. Mirrored parts get the same tag. Untagged parts bend with the bones near them." : "Click a part to tag it. Mirrored parts get the same tag. Untagged parts bend with the bones near them.");
             foreach (var s in M.shapes.Where(x => x.IsAdditive).ToList())
             {
                 var r = Ui.RowRect(_tagPicking == s.id);
@@ -160,7 +160,7 @@ namespace CritterCrafter.App
                 var candidates = M.bones.Where(o => o.id != bone.id && !desc.Contains(o.id)).ToList();
                 int idx = Mathf.Max(0, candidates.FindIndex(o => o.id == bone.parentId));
                 GUILayout.BeginHorizontal();
-                GUILayout.Label("parent", Ui.Label, GUILayout.Width(Ui.LabelWidth));
+                GUILayout.Label("parent", Ui.Label, GUILayout.Width(Ui.LabelW));
                 if (Ui.Btn("<", GUILayout.Width(28))) idx = (idx + candidates.Count - 1) % candidates.Count;
                 GUILayout.Label(candidates.Count > 0 ? candidates[idx].name : "-", Ui.Label, GUILayout.ExpandWidth(true));
                 if (Ui.Btn(">", GUILayout.Width(28))) idx = (idx + 1) % candidates.Count;
@@ -273,7 +273,7 @@ namespace CritterCrafter.App
         {
             var e = Event.current;
             int clicked = -1;
-            float best = 10f;
+            float best = Ui.Touch ? 28f : 10f;
             foreach (var b in M.bones)
             {
                 var p = positionOf(b);
@@ -321,7 +321,7 @@ namespace CritterCrafter.App
             }
             int hit = DrawBones(b => BoneAt(b, posed));
             if (hit >= 0) selBone = hit;
-            else if (LeftDownInView(e)) { selBone = -1; e.Use(); }
+            else if (!Ui.Touch && LeftDownInView(e)) { selBone = -1; e.Use(); }   // a finger taps to deselect (OnViewTap)
         }
 
         /// <summary>A stroke in the view that becomes a chain of bones.</summary>

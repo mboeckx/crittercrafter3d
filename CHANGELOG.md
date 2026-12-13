@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.0
+- **Android app** for phones and tablets, with an interface redesigned for touch. Tall screens get a top bar, the six steps as icons along the bottom and the step's controls in a sheet that slides up (closed, half, full); square and wide screens get the steps down the left and the controls in a side panel that hides away. Every icon shows what it does when held (and on hover on a desktop). One finger uses the tool or turns the view, two fingers move and zoom, taps select and place; the keyboard-only tools (handle modes, box select, multi-select, snap, keep placing, colour picker, paint-on-parts) are buttons over the view, with upright brush-size and strength sliders. Bigger rows, sliders that only move on a sideways slide (so the panel still scrolls under a finger), a finger-sized colour picker and file dialog, and the back button closes things one at a time. The layout stays inside the screen's safe area and follows rotation. Exports and gifs are copied to *Download/Critter Crafter*. CI builds an `.apk` next to the Windows zip (optionally signed with your own key).
+- The desktop app can show the touch interface too (`--touch-ui`, or the *Touch interface on desktop* menu item in the Unity project).
+
 ## 0.7.0
 - **New shapes take the size of the last one.** Placing a shape from a tile again gives it the size and shape settings (roundness, taper, bend, detail, a spline's points) of the last one placed from that tile, as it is now, so resizing one carries over to the next. On by default; switch it off under *add parts*.
 - **Place a copy**: select a part (or several, or an eye), press *place a copy* (Ctrl+Shift+D in the app) and click the creature. The copy lands there, grows out of the surface the way the original grew out of its own, and with symmetry on it gets a mirror partner. Several selected parts keep their layout around the first one. Shift-click keeps placing.

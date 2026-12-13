@@ -116,6 +116,14 @@ namespace CritterCrafter.App
         void StartUpdate()
         {
             if (_updRelease == null) return;
+            if (Application.platform == RuntimePlatform.Android)
+            {
+                // Android installs apps itself: the new .apk is on the release page
+                Application.OpenURL(_updRelease.page ?? Updater.ReleasesPage);
+                Toast("download the Android .apk from the page that just opened and open it to update", false);
+                _upd = UpdateState.Idle;
+                return;
+            }
             if (Application.isEditor || _updAsset == null || CurrentPlatform == null)
             {
                 // nothing to install here: show the release instead
@@ -241,7 +249,7 @@ namespace CritterCrafter.App
         {
             if (_upd != UpdateState.Available && _upd != UpdateState.Downloading && _upd != UpdateState.Unpacking && _upd != UpdateState.Ready) return;
             float w = Mathf.Min(470f, _vp.Area.width - 20f);
-            var r = new Rect(_vp.Area.xMax - w - 10, _vp.Area.y + 44, w, 64);
+            var r = Ui.Touch ? new Rect(_vp.Area.xMax - w - 10, _vp.Area.y + 62, w, 112) : new Rect(_vp.Area.xMax - w - 10, _vp.Area.y + 44, w, 64);
             Ui.Rect(r, Ui.Paper);
             Ui.Rect(new Rect(r.x, r.y, 3, r.height), Ui.Clay);
             Ui.Outline(r, Ui.Muted);
@@ -249,12 +257,12 @@ namespace CritterCrafter.App
             switch (_upd)
             {
                 case UpdateState.Available:
-                    GUILayout.Label($"Critter Crafter {_updRelease.Version} is available (you have {Application.version})", Ui.Label);
+                    GUILayout.Label($"Critter Crafter {_updRelease.Version} is available (you have {Application.version})", Ui.Touch ? new GUIStyle(Ui.Label) { wordWrap = true } : Ui.Label);
                     GUILayout.BeginHorizontal();
                     if (Ui.PrimaryBtn(_updAsset != null && !Application.isEditor ? "update now" : "get it")) StartUpdate();
-                    if (Ui.Btn("what's new")) Application.OpenURL(_updRelease.page ?? Updater.ReleasesPage);
+                    if (!Ui.Touch && Ui.Btn("what's new")) Application.OpenURL(_updRelease.page ?? Updater.ReleasesPage);
                     if (Ui.Btn("later")) _upd = UpdateState.Idle;
-                    if (Ui.Btn("skip this version")) { PlayerPrefs.SetString(SkipVersionKey, _updRelease.Version); PlayerPrefs.Save(); _upd = UpdateState.Idle; }
+                    if (Ui.Btn(Ui.Touch ? "skip it" : "skip this version")) { PlayerPrefs.SetString(SkipVersionKey, _updRelease.Version); PlayerPrefs.Save(); _upd = UpdateState.Idle; }
                     GUILayout.EndHorizontal();
                     break;
                 case UpdateState.Downloading:

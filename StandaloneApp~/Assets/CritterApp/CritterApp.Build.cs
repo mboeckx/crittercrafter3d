@@ -27,10 +27,12 @@ namespace CritterCrafter.App
             Ui.Section("add parts");
             if (M.shapes.Count == 0 && M.eyes.Count == 0)
             {
-                Ui.Note("An empty canvas. Pick a shape below and click in the view to put down the first part.");
+                Ui.Note(Ui.Touch ? "An empty canvas. Pick a shape below and tap the view to put down the first part." : "An empty canvas. Pick a shape below and click in the view to put down the first part.");
                 if (Ui.Btn("or open the sample creature")) ConfirmDiscard(() => NewCritter(true));
             }
-            Ui.Note(_placing != null ? $"Click the creature to place: {_placingLabel.ToLowerInvariant()}. Click the tile again or press esc to stop."
+            if (Ui.Touch) Ui.Note(_placing != null ? $"Tap the creature to place: {_placingLabel.ToLowerInvariant()}. Tap the tile again or the cross over the view to stop."
+                                     : "Pick a shape, then tap the creature where it should go. Tapping empty space puts it on top. Drag to turn the view, two fingers to move and zoom.");
+            else Ui.Note(_placing != null ? $"Click the creature to place: {_placingLabel.ToLowerInvariant()}. Click the tile again or press esc to stop."
                                      : "Pick a shape, then click on the creature where it should go. Clicking empty space puts it on top. Shift-click keeps placing.");
             symmetry = Ui.Toggle("symmetry (mirror across the middle)", symmetry);
             _reuseSize = Ui.Toggle("new shapes take the size of the last one", _reuseSize);
@@ -74,8 +76,14 @@ namespace CritterCrafter.App
         static bool Fold(ref bool open, string label)
         {
             GUILayout.Space(4);
-            var r = GUILayoutUtility.GetRect(10, 22, GUILayout.ExpandWidth(true));
-            GUI.Label(r, (open ? "–  " : "+  ") + label, Ui.RowLabel);
+            var r = GUILayoutUtility.GetRect(10, Ui.RowH, GUILayout.ExpandWidth(true));
+            if (Ui.Touch)
+            {
+                Ui.Icon(new Rect(r.x, r.y, 30, r.height), open ? UiIcon.ChevronDown : UiIcon.ChevronRight, Ui.Muted, 18f);
+                GUI.Label(new Rect(r.x + 32, r.y, r.width - 32, r.height), label, Ui.RowLabel);
+                Ui.Rect(new Rect(r.x, r.yMax - 1, r.width, 1), Ui.Rule);
+            }
+            else GUI.Label(r, (open ? "–  " : "+  ") + label, Ui.RowLabel);
             if (Ui.Clicked(r)) open = !open;
             return open;
         }
@@ -135,7 +143,7 @@ namespace CritterCrafter.App
                 TogglePlacing("copy of " + eye.name, hit => PlaceEyeCopy(eyeId, hit));
                 return;
             }
-            if (selShapes.Count == 0) { Toast("select the part to copy first (click it, or box-select several)", true); return; }
+            if (selShapes.Count == 0) { Toast(Ui.Touch ? "select the part to copy first (tap it, or box-select several)" : "select the part to copy first (click it, or box-select several)", true); return; }
             var ids = selShapes.ToList();
             var first = M.FindShape(ids[0]);
             TogglePlacing(ids.Count == 1 ? "copy of " + first.name : $"copy of {first.name} + {ids.Count - 1}", hit => PlaceCopy(ids, hit));
@@ -356,24 +364,22 @@ namespace CritterCrafter.App
             {
                 bool sel = selShapes.Contains(s.id);
                 var r = Ui.RowRect(sel);
-                var eye = new Rect(r.x + 6, r.y + 3, 16, r.height - 6);
-                GUI.Label(eye, s.visible ? "●" : "○", Ui.MutedLabel);
-                Ui.Swatch(new Rect(r.x + 24, r.y + 6, 10, 10), s.color);
-                GUI.Label(new Rect(r.x + 40, r.y, r.width - 100, r.height), s.name, Ui.RowLabel);
+                var eye = VisibilityDot(r, s.visible);
+                Ui.Swatch(SwatchIn(r), s.color);
+                GUI.Label(NameIn(r), s.name, Ui.RowLabel);
                 var tag = Ui.BlendTag(s.blend);
                 var old = Ui.Tag.normal.textColor; Ui.Tag.normal.textColor = Ui.BlendTagColor(s.blend);
                 GUI.Label(new Rect(r.xMax - 60, r.y, 54, r.height), tag, Ui.Tag);
                 Ui.Tag.normal.textColor = old;
                 if (Ui.Clicked(eye)) { Record("visibility"); s.visible = !s.visible; Changed(); }
-                else if (Ui.Clicked(r)) SelectShape(s.id, Event.current.shift || Event.current.control || Event.current.command);
+                else if (Ui.Clicked(r)) SelectShape(s.id, Event.current.shift || Event.current.control || Event.current.command || _multiSelect);
             }
             foreach (var e in M.eyes.ToList())
             {
                 var r = Ui.RowRect(selEye == e.id);
-                var vis = new Rect(r.x + 6, r.y + 3, 16, r.height - 6);
-                GUI.Label(vis, e.visible ? "●" : "○", Ui.MutedLabel);
-                Ui.Swatch(new Rect(r.x + 24, r.y + 6, 10, 10), e.irisColor);
-                GUI.Label(new Rect(r.x + 40, r.y, r.width - 100, r.height), e.name, Ui.RowLabel);
+                var vis = VisibilityDot(r, e.visible);
+                Ui.Swatch(SwatchIn(r), e.irisColor);
+                GUI.Label(NameIn(r), e.name, Ui.RowLabel);
                 GUI.Label(new Rect(r.xMax - 60, r.y, 54, r.height), "eye", Ui.Tag);
                 if (Ui.Clicked(vis)) { Record("visibility"); e.visible = !e.visible; Changed(); }
                 else if (Ui.Clicked(r)) SelectEye(e.id);
@@ -381,16 +387,34 @@ namespace CritterCrafter.App
             foreach (var mo in M.mouths.ToList())
             {
                 var r = Ui.RowRect(selMouth == mo.id);
-                var vis = new Rect(r.x + 6, r.y + 3, 16, r.height - 6);
-                GUI.Label(vis, mo.visible ? "●" : "○", Ui.MutedLabel);
-                Ui.Swatch(new Rect(r.x + 24, r.y + 6, 10, 10), mo.lipColor);
-                GUI.Label(new Rect(r.x + 40, r.y, r.width - 100, r.height), mo.name, Ui.RowLabel);
+                var vis = VisibilityDot(r, mo.visible);
+                Ui.Swatch(SwatchIn(r), mo.lipColor);
+                GUI.Label(NameIn(r), mo.name, Ui.RowLabel);
                 GUI.Label(new Rect(r.xMax - 60, r.y, 54, r.height), "mouth", Ui.Tag);
                 if (Ui.Clicked(vis)) { Record("visibility"); mo.visible = !mo.visible; Changed(); }
                 else if (Ui.Clicked(r)) SelectMouth(mo.id);
             }
             bool any = selShapes.Count > 0 || SelectedEye != null || SelectedMouth != null;
             GUI.enabled = any;
+            bool placingCopy = _placing != null && _placingLabel != null && _placingLabel.StartsWith("copy of ");
+            if (Ui.Touch)
+            {
+                GUILayout.BeginHorizontal();
+                if (Ui.IconBtn(UiIcon.Up, "move up the list")) MoveSelected(-1);
+                if (Ui.IconBtn(UiIcon.Down, "move down the list")) MoveSelected(1);
+                if (Ui.IconBtn(UiIcon.Copy, "duplicate")) DuplicateSelection();
+                if (Ui.IconBtn(UiIcon.Mirror, "mirror copy across the middle")) MirrorSelection();
+                GUI.enabled = selShapes.Count > 0 || SelectedEye != null;
+                if (Ui.IconBtn(UiIcon.PlaceCopy, placingCopy ? "stop placing copies" : "place copies: tap where each goes", placingCopy))
+                {
+                    if (placingCopy) _placing = null; else StartPlacingCopy();
+                }
+                GUI.enabled = any;
+                if (Ui.IconBtn(UiIcon.Delete, "delete")) DeleteSelection();
+                GUILayout.EndHorizontal();
+                GUI.enabled = true;
+                return;
+            }
             GUILayout.BeginHorizontal();
             if (Ui.Btn("up")) MoveSelected(-1);
             if (Ui.Btn("down")) MoveSelected(1);
@@ -399,13 +423,29 @@ namespace CritterCrafter.App
             if (Ui.Btn("delete")) DeleteSelection();
             GUILayout.EndHorizontal();
             GUI.enabled = selShapes.Count > 0 || SelectedEye != null;
-            bool placingCopy = _placing != null && _placingLabel != null && _placingLabel.StartsWith("copy of ");
-            if (Ui.Btn(placingCopy ? "stop placing copies" : "place a copy: click where it goes  (ctrl+shift+d)"))
+            if (Ui.Btn(placingCopy ? "stop placing copies" : Ui.Touch ? "place a copy: tap where it goes" : "place a copy: click where it goes  (ctrl+shift+d)"))
             {
                 if (placingCopy) _placing = null; else StartPlacingCopy();
             }
             GUI.enabled = true;
         }
+
+        /// <summary>The show/hide dot at the start of a parts row (an eye icon with a finger-sized target on touch screens).</summary>
+        static Rect VisibilityDot(Rect r, bool visible)
+        {
+            if (!Ui.Touch)
+            {
+                var dot = new Rect(r.x + 6, r.y + 3, 16, r.height - 6);
+                GUI.Label(dot, visible ? "●" : "○", Ui.MutedLabel);
+                return dot;
+            }
+            var hit = new Rect(r.x, r.y, 40, r.height);
+            Ui.Icon(hit, visible ? UiIcon.Eye : UiIcon.EyeOff, visible ? Ui.Ink : Ui.Muted, 20f);
+            return hit;
+        }
+
+        static Rect SwatchIn(Rect r) => Ui.Touch ? new Rect(r.x + 42, r.center.y - 7, 14, 14) : new Rect(r.x + 24, r.y + 6, 10, 10);
+        static Rect NameIn(Rect r) => Ui.Touch ? new Rect(r.x + 64, r.y, r.width - 130, r.height) : new Rect(r.x + 40, r.y, r.width - 100, r.height);
 
         void MoveSelected(int dir)
         {
@@ -564,7 +604,7 @@ namespace CritterCrafter.App
         void DrawSplineInspector(ShapeNode s)
         {
             Ui.Section("spline points");
-            Ui.Note("Click a point's dot in the view to move it.");
+            Ui.Note(Ui.Touch ? "Tap a point's dot in the view to move it." : "Click a point's dot in the view to move it.");
             GUI.changed = false;
             int sub = Ui.IntSlider("smoothness", s.splineSubdivisions, 1, 12);
             var radii = s.splinePoints.Select(p => p.radius).ToArray();
@@ -697,16 +737,16 @@ namespace CritterCrafter.App
             if (_placing != null)
             {
                 bool hasHit = RaycastCreature(e.mousePosition, out var hit);
-                if (e.type == EventType.Repaint && _vp.Area.Contains(e.mousePosition))
+                if (e.type == EventType.Repaint && _vp.Area.Contains(e.mousePosition) && (!Ui.Touch || PointerDown))
                 {
                     if (hasHit)
                     {
                         _vp.WorldCircle(hit.point, hit.normal, _vp.WorldSize(hit.point, 12), 2f, Ui.Clay);
                         _vp.WorldLine(hit.point, hit.point + hit.normal * _vp.WorldSize(hit.point, 24), 2f, Ui.Clay);
                     }
-                    GUI.Label(new Rect(e.mousePosition.x + 14, e.mousePosition.y + 8, 200, 20), _placingLabel.ToLowerInvariant(), Ui.Label);
+                    CursorLabel(_placingLabel.ToLowerInvariant(), 200);
                 }
-                if (LeftDownInView(e))
+                if (!Ui.Touch && LeftDownInView(e))   // with a finger it is a tap (see OnViewTap), so dragging still turns the view
                 {
                     var action = _placing;
                     if (!e.shift) _placing = null;   // shift keeps placing
@@ -733,7 +773,7 @@ namespace CritterCrafter.App
                     if (g.z <= 0) continue;
                     if (i > 0) _vp.WorldLine(xf.TransformPoint(shape.splinePoints[i - 1].position), wp, 1.5f, Ui.Clay);
                     Ui.Dot(g, i == selSpline ? 7 : 5, i == selSpline ? Ui.Clay : Ui.Ink);
-                    if (LeftDownInView(e) && ((Vector2)g - e.mousePosition).magnitude < 9 && !_gizmo.Dragging)
+                    if (LeftDownInView(e) && ((Vector2)g - e.mousePosition).magnitude < (Ui.Touch ? 24 : 9) && !_gizmo.Dragging)
                     { selSpline = i; e.Use(); }
                 }
                 if (selSpline >= 0 && selSpline < shape.splinePoints.Count)
@@ -795,8 +835,8 @@ namespace CritterCrafter.App
             if (_gizmo.Dragging || e.type == EventType.Used) return;
             if (BoxSelectInView(e)) return;
 
-            // click to select
-            if (LeftDownInView(e))
+            // click to select (a finger taps instead: see OnViewTap)
+            if (!Ui.Touch && LeftDownInView(e))
             {
                 if (RaycastCreature(e.mousePosition, out var hit))
                 {
@@ -812,7 +852,7 @@ namespace CritterCrafter.App
         /// <summary>Move / rotate / scale / all-at-once switch in the corner of the view.</summary>
         void GizmoModeBar()
         {
-            if (_placing != null || _airDraw) return;
+            if (_placing != null || _airDraw || Ui.Touch) return;
             _gizmoMode = (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 290, 26), (int)_gizmoMode, "move", "rotate", "scale", "all");
             _boxSelect = Ui.ToggleAt(new Rect(_vp.Area.x + 308, _vp.Area.y + 10, 96, 26), _boxSelect, "box select");
         }
@@ -833,8 +873,9 @@ namespace CritterCrafter.App
         {
             if (!_boxing)
             {
-                if (!LeftDownInView(e) || (!_boxSelect && RaycastCreature(e.mousePosition, out _))) return false;
-                _boxing = true; _boxStart = e.mousePosition; _boxAdd = e.shift || e.control || e.command;
+                // with a finger, dragging over empty space turns the view: boxes need the box select tool
+                if (!LeftDownInView(e) || (!_boxSelect && (Ui.Touch || RaycastCreature(e.mousePosition, out _)))) return false;
+                _boxing = true; _boxStart = e.mousePosition; _boxAdd = e.shift || e.control || e.command || _multiSelect;
                 e.Use();
                 return true;
             }

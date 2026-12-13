@@ -14,7 +14,13 @@ namespace CritterCrafter.App
     {
         const float AutosaveSeconds = 10f;
         static string RecoveryFolder => Path.Combine(Application.persistentDataPath, "recovery");
-        static readonly int Pid = System.Diagnostics.Process.GetCurrentProcess().Id;
+        static readonly int Pid = CurrentPid();
+
+        static int CurrentPid()
+        {
+            try { return System.Diagnostics.Process.GetCurrentProcess().Id; }
+            catch (Exception) { return Environment.TickCount & 0x7fffffff; }   // some phones don't say; any number unique to this run does
+        }
 
         int _edits, _editsSaved;          // counts changes, so an unchanged creature isn't written again
         float _nextAutosave;
@@ -41,6 +47,7 @@ namespace CritterCrafter.App
 
         static bool IsRunning(int pid)
         {
+            if (Application.isMobilePlatform) return false;   // one copy of the app at a time, and process ids get reused
             try { return !System.Diagnostics.Process.GetProcessById(pid).HasExited; }
             catch (Exception) { return false; }
         }

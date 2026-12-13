@@ -102,12 +102,22 @@ namespace CritterCrafter.App
             Ui.Section("timeline");
             DrawTimeline(clip);
             GUILayout.BeginHorizontal();
-            if (Ui.Btn("start")) { _time = 0; SamplePose(); }
-            if (Ui.Btn("prev key")) JumpKey(-1);
-            if (GUILayout.Button(_playing ? "pause" : "play", _playing ? Ui.Button : Ui.Primary)) TogglePlay();
-            if (Ui.Btn("next key")) JumpKey(1);
+            if (Ui.Touch)
+            {
+                if (Ui.IconBtn(UiIcon.ToStart, "back to the start")) { _time = 0; SamplePose(); }
+                if (Ui.IconBtn(UiIcon.PrevKey, "previous keyframe")) JumpKey(-1);
+                if (Ui.IconBtn(_playing ? UiIcon.Pause : UiIcon.Play, _playing ? "pause" : "play", true)) TogglePlay();
+                if (Ui.IconBtn(UiIcon.NextKey, "next keyframe")) JumpKey(1);
+            }
+            else
+            {
+                if (Ui.Btn("start")) { _time = 0; SamplePose(); }
+                if (Ui.Btn("prev key")) JumpKey(-1);
+                if (GUILayout.Button(_playing ? "pause" : "play", _playing ? Ui.Button : Ui.Primary)) TogglePlay();
+                if (Ui.Btn("next key")) JumpKey(1);
+            }
             GUILayout.FlexibleSpace();
-            float t = Ui.FloatField(_time, GUILayout.Width(52));
+            float t = Ui.FloatField(_time, GUILayout.Width(Ui.NumberW));
             if (!Mathf.Approximately(t, _time)) { _time = Mathf.Clamp(t, 0, clip.length); SamplePose(); }
             GUILayout.EndHorizontal();
 
@@ -134,7 +144,7 @@ namespace CritterCrafter.App
             if (_poseDirty && !_autoKey) Ui.Attention("This pose has changes that are not keyed yet.");
 
             var bone = SelectedBone;
-            Ui.Section(bone != null ? "pose: " + bone.name : "pose (click a bone dot in the view)");
+            Ui.Section(bone != null ? "pose: " + bone.name : Ui.Touch ? "pose (tap a bone dot in the view)" : "pose (click a bone dot in the view)");
             if (bone != null) DrawBonePose(bone);
             GUILayout.BeginHorizontal();
             if (Ui.Btn("copy pose")) _clipboard = _anim.Values.Select(p => p.Clone()).ToList();
@@ -195,7 +205,7 @@ namespace CritterCrafter.App
 
         void DrawTimeline(CritterClip clip)
         {
-            var r = GUILayoutUtility.GetRect(10, 36, GUILayout.ExpandWidth(true));
+            var r = GUILayoutUtility.GetRect(10, Ui.Touch ? 52 : 36, GUILayout.ExpandWidth(true));
             Ui.Rect(r, Ui.Tile);
             int ticks = Mathf.Clamp(Mathf.RoundToInt(clip.length * 10), 1, 200);
             for (int i = 0; i <= ticks; i++)
@@ -208,7 +218,7 @@ namespace CritterCrafter.App
             {
                 float x = r.x + r.width * (k.time / Mathf.Max(clip.length, 1e-3f));
                 var c = new Vector2(x, r.center.y);
-                Ui.Line(c + new Vector2(-5, 0), c + new Vector2(5, 0), 7, Ui.Clay);
+                if (Ui.Touch) Ui.Dot(c, 7f, Ui.Clay); else Ui.Line(c + new Vector2(-5, 0), c + new Vector2(5, 0), 7, Ui.Clay);
             }
             float cx = r.x + r.width * (_time / Mathf.Max(clip.length, 1e-3f));
             Ui.Rect(new Rect(cx - 1, r.y, 2, r.height), Ui.Ink);
@@ -218,7 +228,7 @@ namespace CritterCrafter.App
             if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
             {
                 // pressing on a key picks it up: dragging moves it, a plain click jumps to it
-                _dragKey = clip.keys.Where(k => Mathf.Abs(KeyX(k) - e.mousePosition.x) < 6).OrderBy(k => Mathf.Abs(KeyX(k) - e.mousePosition.x)).FirstOrDefault();
+                _dragKey = clip.keys.Where(k => Mathf.Abs(KeyX(k) - e.mousePosition.x) < (Ui.Touch ? 18 : 6)).OrderBy(k => Mathf.Abs(KeyX(k) - e.mousePosition.x)).FirstOrDefault();
                 _dragKeyMoved = false; _dragKeyStartX = e.mousePosition.x;
                 GUIUtility.hotControl = id;
             }
@@ -240,7 +250,7 @@ namespace CritterCrafter.App
             if (GUIUtility.hotControl == id && (e.type == EventType.MouseDown || e.type == EventType.MouseDrag))
             {
                 float t = (e.mousePosition.x - r.x) / r.width * clip.length;
-                foreach (var k in clip.keys) if (Mathf.Abs((k.time - t) / clip.length * r.width) < 6) t = k.time;
+                foreach (var k in clip.keys) if (Mathf.Abs((k.time - t) / clip.length * r.width) < (Ui.Touch ? 14 : 6)) t = k.time;
                 _time = Mathf.Clamp(t, 0, clip.length);
                 _playing = false;
                 SamplePose();
@@ -372,7 +382,7 @@ namespace CritterCrafter.App
             if (_gizmo.Dragging || e.type == EventType.Used) { if (e.type == EventType.Repaint) DrawBones(b => T(b) != null ? T(b).position : b.position); return; }
             int hit = DrawBones(b => T(b) != null ? T(b).position : b.position);
             if (hit >= 0) selBone = hit;
-            if (bone != null)
+            if (bone != null && !Ui.Touch)   // on a touch screen these are the tool buttons over the view
                 _gizmoMode = bone.parentId < 0
                     ? (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 290, 26), (int)_gizmoMode, "move", "rotate", "scale", "all")
                     : (Gizmo.Mode)Ui.ChoiceAt(new Rect(_vp.Area.x + 10, _vp.Area.y + 10, 220, 26), (int)_gizmoMode, "-", "rotate", "scale");
