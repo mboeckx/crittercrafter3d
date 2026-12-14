@@ -6,14 +6,17 @@ using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+#if UNITY_2021_2_OR_NEWER
+using UnityEditor.Build;
+#endif
 
 namespace CritterCrafter.App.EditorTools
 {
     /// <summary>
-    /// Sets up and builds the desktop app. On first open it makes the (empty) scene the app boots from,
+    /// Sets up and builds the app (desktop, and Android phones and tablets). On first open it makes the (empty) scene the app boots from,
     /// the two materials the app ships with, and the player settings. Builds go to Builds/&lt;platform&gt;.
     /// From a terminal:
-    ///   Unity -batchmode -quit -projectPath StandaloneApp~ -executeMethod CritterCrafter.App.EditorTools.CritterAppBuild.BuildFromCommandLine -target win|mac|linux
+    ///   Unity -batchmode -quit -projectPath StandaloneApp~ -executeMethod CritterCrafter.App.EditorTools.CritterAppBuild.BuildFromCommandLine -target win|mac|linux|android
     /// </summary>
     [InitializeOnLoad]
     public static class CritterAppBuild
@@ -154,6 +157,83 @@ namespace CritterCrafter.App.EditorTools
         [MenuItem("Critter Crafter App/Build for Windows")] static void BuildWin() => Build(BuildTarget.StandaloneWindows64);
         [MenuItem("Critter Crafter App/Build for macOS")] static void BuildMac() => Build(BuildTarget.StandaloneOSX);
         [MenuItem("Critter Crafter App/Build for Linux")] static void BuildLinux() => Build(BuildTarget.StandaloneLinux64);
+        [MenuItem("Critter Crafter App/Build for Android (.apk)")] static void BuildAndroid() => Build(BuildTarget.Android);
+
+        const string TouchUiPref = "touch-ui";
+
+        /// <summary>Try the phone interface in play mode (a desktop build takes --touch-ui on its command line).</summary>
+        [MenuItem("Critter Crafter App/Touch interface on desktop")]
+        static void ToggleTouchUi()
+        {
+            PlayerPrefs.SetInt(TouchUiPref, PlayerPrefs.GetInt(TouchUiPref, 0) == 1 ? 0 : 1);
+            PlayerPrefs.Save();
+        }
+
+        [MenuItem("Critter Crafter App/Touch interface on desktop", true)]
+        static bool ToggleTouchUiCheck()
+        {
+            Menu.SetChecked("Critter Crafter App/Touch interface on desktop", PlayerPrefs.GetInt(TouchUiPref, 0) == 1);
+            return true;
+        }
+
+        public const string AndroidId = "com.crittercrafter.app";
+
+        /// <summary>
+        /// Player settings for phones and tablets: 64-bit ARM with IL2CPP, every orientation (the interface
+        /// rearranges itself for tall, square and wide screens), drawing under notches (it keeps to the safe
+        /// area itself) and a plain .apk to install. A release keystore is used when one is given
+        /// (-androidKeystoreName, -androidKeystorePass, -androidKeyaliasName, -androidKeyaliasPass, as GameCI passes them).
+        /// </summary>
+        static void SetUpAndroid(Func<string, string> arg)
+        {
+#if UNITY_2021_2_OR_NEWER
+            var android = NamedBuildTarget.Android;
+            PlayerSettings.SetApplicationIdentifier(android, AndroidId);
+            PlayerSettings.SetScriptingBackend(android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.SetManagedStrippingLevel(android, ManagedStrippingLevel.Low);
+#else
+            PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.Android, AndroidId);
+            PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
+            PlayerSettings.SetManagedStrippingLevel(BuildTargetGroup.Android, ManagedStrippingLevel.Low);
+#endif
+            PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+            if (PlayerSettings.Android.minSdkVersion < AndroidSdkVersions.AndroidApiLevel26) PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;   // Android 8
+            PlayerSettings.Android.forceSDCardPermission = true;   // copies to Download on Android 9 and older
+            PlayerSettings.Android.renderOutsideSafeArea = true;
+            PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
+            PlayerSettings.allowedAutorotateToPortrait = true;
+            PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+            PlayerSettings.allowedAutorotateToLandscapeLeft = true;
+            PlayerSettings.allowedAutorotateToLandscapeRight = true;
+            PlayerSettings.Android.bundleVersionCode = VersionCode(PlayerSettings.bundleVersion);
+            EditorUserBuildSettings.buildAppBundle = false;
+
+            string keystore = arg("-androidKeystoreName");
+            if (!string.IsNullOrEmpty(keystore) && File.Exists(keystore))
+            {
+                PlayerSettings.Android.useCustomKeystore = true;
+                PlayerSettings.Android.keystoreName = Path.GetFullPath(keystore);
+                PlayerSettings.Android.keystorePass = arg("-androidKeystorePass") ?? "";
+                PlayerSettings.Android.keyaliasName = arg("-androidKeyaliasName") ?? "";
+                PlayerSettings.Android.keyaliasPass = arg("-androidKeyaliasPass") ?? "";
+            }
+            else PlayerSettings.Android.useCustomKeystore = false;   // debug-signed: installs, but can't update a release-signed copy
+        }
+
+        /// <summary>1.2.3 -> 10203: Android only installs over a copy with a lower number.</summary>
+        public static int VersionCode(string version)
+        {
+            var parts = (version ?? "").Split('.', '-', '+');
+            int Part(int i) => i < parts.Length && int.TryParse(parts[i], out int v) ? Mathf.Clamp(v, 0, 99) : 0;
+            return Math.Max(1, Part(0) * 10000 + Part(1) * 100 + Part(2));
+        }
+
+        static string ArgOf(string name)
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+        }
 
         public static bool Build(BuildTarget target)
         {
@@ -163,6 +243,7 @@ namespace CritterCrafter.App.EditorTools
             {
                 case BuildTarget.StandaloneWindows64: dir = "Builds/Windows"; exe = "Critter Crafter.exe"; break;
                 case BuildTarget.StandaloneOSX: dir = "Builds/macOS"; exe = "Critter Crafter.app"; break;
+                case BuildTarget.Android: dir = "Builds/Android"; exe = "CritterCrafter.apk"; SetUpAndroid(ArgOf); break;
                 default: dir = "Builds/Linux"; exe = "CritterCrafter.x86_64"; break;
             }
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
@@ -187,7 +268,7 @@ namespace CritterCrafter.App.EditorTools
             int i = Array.IndexOf(args, "-target");
             string t = i >= 0 && i + 1 < args.Length ? args[i + 1].ToLowerInvariant()
                      : Application.platform == RuntimePlatform.OSXEditor ? "mac" : Application.platform == RuntimePlatform.LinuxEditor ? "linux" : "win";
-            var target = t.StartsWith("mac") || t == "osx" ? BuildTarget.StandaloneOSX : t.StartsWith("lin") ? BuildTarget.StandaloneLinux64 : BuildTarget.StandaloneWindows64;
+            var target = t.StartsWith("and") ? BuildTarget.Android : t.StartsWith("mac") || t == "osx" ? BuildTarget.StandaloneOSX : t.StartsWith("lin") ? BuildTarget.StandaloneLinux64 : BuildTarget.StandaloneWindows64;
             EditorApplication.Exit(Build(target) ? 0 : 1);
         }
 
@@ -209,9 +290,12 @@ namespace CritterCrafter.App.EditorTools
             string path = Arg("-customBuildPath");
             if (string.IsNullOrEmpty(path))
                 path = Path.Combine("Builds", target.ToString(), target == BuildTarget.StandaloneWindows64 ? "Critter Crafter.exe"
-                                                               : target == BuildTarget.StandaloneOSX ? "Critter Crafter.app" : "CritterCrafter.x86_64");
+                                                               : target == BuildTarget.StandaloneOSX ? "Critter Crafter.app"
+                                                               : target == BuildTarget.Android ? "CritterCrafter.apk" : "CritterCrafter.x86_64");
+            if (target == BuildTarget.Android && !path.EndsWith(".apk", StringComparison.OrdinalIgnoreCase)) path += ".apk";
 
             Setup(false);
+            if (target == BuildTarget.Android) SetUpAndroid(Arg);
             AssetDatabase.Refresh();
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {

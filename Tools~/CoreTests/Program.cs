@@ -306,6 +306,8 @@ static class Program
         }
 
         NewFeatureTests(outDir);
+        TouchIconTests(outDir);
+        MirroredNameTests();
 
         Console.WriteLine("glTF export");
         {
@@ -331,6 +333,62 @@ static class Program
 
         Console.WriteLine(_fail == 0 ? "ALL PASSED" : $"{_fail} FAILED");
         return _fail == 0 ? 0 : 1;
+    }
+
+    static void MirroredNameTests()
+    {
+        Console.WriteLine("Mirrored names");
+        var cases = new (string name, string partner, string want)[]
+        {
+            ("Wing.L", "Arm.R", "Wing.R"), ("Wing.R", "Arm.L", "Wing.L"), ("leg_L", "x", "leg_R"),
+            ("Left ear", "Ear.R", "Right ear"), ("big RIGHT horn", "", "big LEFT horn"),
+            ("Wing", "Arm.R", "Wing.R"), ("Tail", "Tail copy", "Tail"), ("  ", "Arm.R", "Arm.R"),
+            ("Leftover", "Ear.L", "Leftover.L"),
+        };
+        foreach (var (name, partner, want) in cases)
+        {
+            string got = CritterOps.MirroredName(name, partner);
+            Check(got == want, $"\"{name}\" (partner \"{partner}\") mirrors to \"{got}\"" + (got == want ? "" : $", expected \"{want}\""));
+        }
+    }
+
+    /// <summary>Every touch icon draws something inside its square; a contact sheet goes to ui-icons.png.</summary>
+    static void TouchIconTests(string outDir)
+    {
+        Console.WriteLine("Touch interface icons");
+        var icons = (UiIcon[])Enum.GetValues(typeof(UiIcon));
+        const int size = 48, cell = 64, cols = 12;
+        int rows = (icons.Length + cols - 1) / cols, w = cols * cell, h = rows * cell * 2;
+        var img = new Color32[w * h];
+        int empty = 0, clipped = 0;
+        for (int half = 0; half < 2; half++)
+        {
+            var bg = half == 0 ? new Color32(244, 240, 233, 255) : new Color32(46, 43, 39, 255);
+            var ink = half == 0 ? new Color32(43, 38, 34, 255) : new Color32(226, 218, 206, 255);
+            for (int y = 0; y < rows * cell; y++) for (int x = 0; x < w; x++) img[x + (h - 1 - (y + half * rows * cell)) * w] = bg;
+            for (int i = 0; i < icons.Length; i++)
+            {
+                var a = UiIconArt.Render(icons[i], size);
+                if (half == 0)
+                {
+                    if (a.Sum() < size) empty++;
+                    for (int k = 0; k < size; k++)
+                        if (a[k] > 0.5f || a[k * size] > 0.5f || a[size * size - 1 - k] > 0.5f || a[k * size + size - 1] > 0.5f) { clipped++; Console.WriteLine("       touches the edge: " + icons[i]); break; }
+                }
+                int ox = (i % cols) * cell + (cell - size) / 2, oy = (i / cols) * cell + (cell - size) / 2 + half * rows * cell;
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        float c = a[x + y * size];
+                        int gy = h - 1 - (oy + y);   // PngWriter takes the bottom row first
+                        var o = img[ox + x + gy * w];
+                        img[ox + x + gy * w] = new Color32((byte)(o.r + (ink.r - o.r) * c), (byte)(o.g + (ink.g - o.g) * c), (byte)(o.b + (ink.b - o.b) * c), 255);
+                    }
+            }
+        }
+        File.WriteAllBytes(Path.Combine(outDir, "ui-icons.png"), PngWriter.Encode(img, w, h));
+        Check(empty == 0, $"{icons.Length} icons all draw something ({empty} empty)");
+        Check(clipped == 0, $"icons stay inside their square ({clipped} touch the edge)");
     }
 
     class Built { public SdfScene scene; public MeshData mesh; public PaintCanvas canvas; public Rig rig; public VertexWeights[] weights; }

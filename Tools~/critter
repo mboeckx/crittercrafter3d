@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Builds a creature from a recipe (or a .critter file) without Unity: .critter, .glb, OBJ + PNG and a preview.
+#   Tools~/critter my-creature.json --draft        quick look while iterating
+#   Tools~/critter my-creature.json                final build at the recipe's quality
+#   Tools~/critter --help                           all options
+# Needs the .NET 8 SDK. Unity's reference assemblies are fetched from NuGet once (or set UNITY_LIB to a folder
+# holding UnityEngine.dll). The builder is compiled on first use and again whenever its sources change.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CLI="$ROOT/Tools~/CritterCLI"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/crittercrafter"
+DLL="$CLI/bin/Release/net8.0/CritterCLI.dll"
+
+if ! command -v dotnet >/dev/null 2>&1; then
+  echo "critter: the .NET 8 SDK is needed (dotnet not found)." >&2
+  echo "  Ubuntu/Debian: sudo apt-get install -y dotnet-sdk-8.0" >&2
+  echo "  macOS:         brew install dotnet@8" >&2
+  echo "  others:        https://dotnet.microsoft.com/download/dotnet/8.0" >&2
+  exit 3
+fi
+
+if [ -z "${UNITY_LIB:-}" ]; then
+  UNITY_LIB="$CACHE/unity-sdk/lib"
+  if [ ! -f "$UNITY_LIB/UnityEngine.dll" ]; then
+    echo "critter: fetching Unity reference assemblies (Unity3D.SDK from NuGet, once)..." >&2
+    mkdir -p "$CACHE/unity-sdk"
+    pkg="$CACHE/unity-sdk.nupkg"
+    curl -fsSL -o "$pkg" https://api.nuget.org/v3-flatcontainer/unity3d.sdk/2021.1.14.1/unity3d.sdk.2021.1.14.1.nupkg \
+      || curl -fsSL -o "$pkg" https://www.nuget.org/api/v2/package/Unity3D.SDK/2021.1.14.1
+    (cd "$CACHE/unity-sdk" && unzip -qo "$pkg")
+  fi
+fi
+
+# rebuild when the builder or the core it compiles is newer than the last build
+if [ ! -f "$DLL" ] || [ -n "$(find "$CLI" "$ROOT/Runtime/Core" -name '*.cs' -newer "$DLL" -print -quit)" ]; then
+  echo "critter: compiling the builder..." >&2
+  dotnet build "$CLI" -c Release -p:UnityLib="$UNITY_LIB" -nologo -v quiet -clp:NoSummary >&2
+fi
+
+exec dotnet "$DLL" "$@"

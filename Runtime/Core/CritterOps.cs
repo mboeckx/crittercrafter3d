@@ -143,6 +143,40 @@ namespace CritterCrafter
             return e;
         }
 
+        /// <summary>
+        /// The name for the mirrored partner of a part renamed to <paramref name="name"/>: the side swapped
+        /// (.L/.R, _L/_R, Left/Right), or, when the new name has no side, the new name with the side the partner
+        /// had (renaming Arm.L to Wing gives its partner Arm.R the name Wing.R), or else the same name.
+        /// </summary>
+        public static string MirroredName(string name, string partnerOld)
+        {
+            name = (name ?? "").Trim();
+            if (name.Length == 0) return partnerOld ?? "";
+            foreach (var (a, b) in new[] { (".L", ".R"), ("_L", "_R"), (".l", ".r"), ("_l", "_r") })
+            {
+                if (name.EndsWith(a, StringComparison.Ordinal)) return name.Substring(0, name.Length - a.Length) + b;
+                if (name.EndsWith(b, StringComparison.Ordinal)) return name.Substring(0, name.Length - b.Length) + a;
+            }
+            var words = System.Text.RegularExpressions.Regex.Replace(name, @"(?i)\b(left|right)\b", mt =>
+            {
+                string w = mt.Value, swap = w.Equals("left", StringComparison.OrdinalIgnoreCase) ? "right" : "left";
+                if (w.ToUpperInvariant() == w) return swap.ToUpperInvariant();
+                if (char.IsUpper(w[0])) return char.ToUpperInvariant(swap[0]) + swap.Substring(1);
+                return swap;
+            });
+            if (words != name) return words;
+            string side = SideSuffix(partnerOld);
+            return side != null ? name + side : name;
+        }
+
+        static string SideSuffix(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            foreach (var sfx in new[] { ".L", ".R", "_L", "_R", ".l", ".r", "_l", "_r" })
+                if (name.EndsWith(sfx, StringComparison.Ordinal)) return sfx;
+            return null;
+        }
+
         static string BaseName(string name) =>
             name.EndsWith(".L") || name.EndsWith(".R") ? name.Substring(0, name.Length - 2) : name;
 

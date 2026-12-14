@@ -53,9 +53,8 @@ namespace CritterCrafter.App
             if (Ui.Btn("texture .png")) Export("png");
             GUILayout.EndHorizontal();
             GUI.enabled = true;
-            GUILayout.BeginHorizontal();
-            if (Ui.Btn("show export folder")) Files.Reveal(Files.Exports);
-            GUILayout.EndHorizontal();
+            if (Files.CanReveal && Ui.Btn("show export folder")) Files.Reveal(Files.Exports);
+            if (AndroidFiles.Shares) Ui.Note("Exports are also copied to Download/" + AndroidFiles.Folder + " on this phone.");
             if (_lastExportPath != null) Ui.Note("Last export: " + _lastExportPath);
 
             DrawGifSettings();
@@ -65,8 +64,14 @@ namespace CritterCrafter.App
                     "The Unity tool opens them too, so you can move a creature into a Unity project and keep editing it there.");
             GUILayout.BeginHorizontal();
             if (Ui.Btn("save")) Save(false);
-            if (Ui.Btn("show creatures folder")) Files.Reveal(Files.Creatures);
+            if (Files.CanReveal && Ui.Btn("show creatures folder")) Files.Reveal(Files.Creatures);
+            if (AndroidFiles.Shares && _path != null && File.Exists(_path) && Ui.Btn("copy to Download"))
+            {
+                string shared = AndroidFiles.CopyToDownloads(_path);
+                Toast(shared != null ? "copied to " + shared : "could not copy the file", shared == null);
+            }
             GUILayout.EndHorizontal();
+            if (AndroidFiles.Shares) Ui.Note("On a phone the files live in the app's own folder (Android/data/" + Application.identifier + "/files on a computer over USB).");
 
             DrawUpdateSettings();
 
@@ -110,7 +115,11 @@ namespace CritterCrafter.App
                     }
                 });
                 _lastExportPath = path;
-                Toast("exported " + Path.GetFileName(path));
+                string shared = null;
+                foreach (var ext in kind == "obj" ? new[] { ".obj", ".mtl", ".png" } : new[] { Path.GetExtension(path) })
+                    shared = AndroidFiles.CopyToDownloads(Path.ChangeExtension(path, ext)) ?? shared;
+                if (shared != null) _lastExportPath = shared;
+                Toast(shared != null ? "exported to " + shared : "exported " + Path.GetFileName(path));
             }
             catch (Exception ex) { Toast("export failed: " + (ex.InnerException ?? ex).Message, true); }
             finally { _exporting = false; }
@@ -118,7 +127,7 @@ namespace CritterCrafter.App
 
         // ================================================================== dialogs
 
-        enum DialogKind { Open, Save, ConfirmDiscard, Recover }
+        enum DialogKind { Open, Save, ConfirmDiscard, Recover, Rename }
         DialogKind? _dialog;
         string _dialogName = "";
         string _dialogPath = "";
@@ -137,8 +146,14 @@ namespace CritterCrafter.App
 
         void DrawDialog()
         {
-            float w = 460, h = _dialog == DialogKind.ConfirmDiscard ? 150 : _dialog == DialogKind.Recover ? 210 : 420;
+            float w = 460, h = _dialog == DialogKind.ConfirmDiscard ? 150 : _dialog == DialogKind.Recover ? 210 : _dialog == DialogKind.Rename ? 200 : 420;
+            if (Ui.Touch)
+            {
+                w = Mathf.Min(480f, Ui.Width - 16f);
+                h = _dialog == DialogKind.ConfirmDiscard ? 200 : _dialog == DialogKind.Recover ? 300 : _dialog == DialogKind.Rename ? 300 : Mathf.Min(560f, Ui.Height - 40f);
+            }
             var r = new Rect((Ui.Width - w) * 0.5f, (Ui.Height - h) * 0.4f, w, h);
+            if (Ui.Touch && _dialog == DialogKind.Rename) r.y = _safe.y + 8f;   // above the keyboard
             Ui.Rect(new Rect(r.x + 4, r.y + 5, r.width, r.height), new Color(0, 0, 0, 0.15f));
             GUI.ModalWindow(0x0C417, r, _ => DialogContents(r.size), GUIContent.none, Ui.Window);
         }
@@ -157,8 +172,17 @@ namespace CritterCrafter.App
                 {
                     bool save = _dialog == DialogKind.Save;
                     GUILayout.Label(save ? "save creature" : "open creature", Ui.Title);
-                    Ui.Note("In " + Files.Creatures);
-                    _dialogScroll = GUILayout.BeginScrollView(_dialogScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUILayout.Height(220));
+                    if (!Ui.Touch) Ui.Note("In " + Files.Creatures);
+                    float listH = Ui.Touch ? Mathf.Max(120f, size.y - (save ? 260f : 200f)) : 220f;
+                    if (Ui.Touch)
+                    {
+                        // the list gets a fixed spot, so a finger drag on it scrolls it
+                        var listArea = GUILayoutUtility.GetRect(10, listH, GUILayout.ExpandWidth(true));
+                        Ui.DragScroll(2, listArea, ref _dialogScroll, _dialogFiles.Count * (Ui.RowH + 2) - listH);
+                        GUILayout.BeginArea(listArea);
+                        _dialogScroll = GUILayout.BeginScrollView(_dialogScroll, false, false, GUIStyle.none, GUIStyle.none);
+                    }
+                    else _dialogScroll = GUILayout.BeginScrollView(_dialogScroll, false, false, GUIStyle.none, GUI.skin.verticalScrollbar, GUILayout.Height(220));
                     foreach (var f in _dialogFiles)
                     {
                         string n = Path.GetFileNameWithoutExtension(f);
@@ -167,17 +191,20 @@ namespace CritterCrafter.App
                         GUI.Label(new Rect(row.xMax - 140, row.y, 134, row.height), File.GetLastWriteTime(f).ToString("d MMM yyyy, HH:mm"), Ui.Tag);
                         if (Ui.Clicked(row))
                         {
-                            if (!save && e.clickCount >= 2) { var p = f; CloseDialog(); ConfirmDiscard(() => Open(p)); GUILayout.EndScrollView(); GUILayout.EndArea(); return; }
+                            // a double click opens; on a touch screen, a tap on the chosen one
+                            if (!save && (Ui.Touch ? n == _dialogName : e.clickCount >= 2)) { var p = f; CloseDialog(); ConfirmDiscard(() => Open(p)); GUILayout.EndScrollView(); if (Ui.Touch) GUILayout.EndArea(); GUILayout.EndArea(); return; }
                             _dialogName = n;
                         }
                     }
                     if (_dialogFiles.Count == 0) Ui.Note("No creatures saved yet.");
                     GUILayout.EndScrollView();
+                    if (Ui.Touch) GUILayout.EndArea();
                     if (save) _dialogName = Ui.Text("name", _dialogName);
-                    else _dialogPath = Ui.Text("or a path", _dialogPath);
+                    else if (!Ui.Touch) _dialogPath = Ui.Text("or a path", _dialogPath);
+                    else Ui.Note("Tap a creature, then open (or tap it again).");
                     GUILayout.FlexibleSpace();
                     GUILayout.BeginHorizontal();
-                    if (Ui.Btn("show folder")) Files.Reveal(Files.Creatures);
+                    if (Files.CanReveal && Ui.Btn("show folder")) Files.Reveal(Files.Creatures);
                     GUILayout.FlexibleSpace();
                     if (Ui.Btn("cancel")) _dialog = null;
                     bool go = Ui.PrimaryBtn(save ? "save" : "open") || e.type == EventType.KeyDown && e.keyCode == KeyCode.Return;
@@ -203,6 +230,9 @@ namespace CritterCrafter.App
                 }
                 case DialogKind.Recover:
                     DrawRecoverDialog();
+                    break;
+                case DialogKind.Rename:
+                    DrawRenameDialog();
                     break;
                 case DialogKind.ConfirmDiscard:
                     GUILayout.Label("unsaved changes", Ui.Title);
@@ -238,6 +268,8 @@ namespace CritterCrafter.App
             get
             {
                 if (_root != null) return _root;
+                // phones: the app's own storage (Documents isn't the app's to write there)
+                if (Application.isMobilePlatform) return _root = Path.Combine(Application.persistentDataPath, "Critter Crafter");
                 string docs = "";
                 try { docs = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments); } catch { }
                 _root = Path.Combine(string.IsNullOrEmpty(docs) ? Application.persistentDataPath : docs, "Critter Crafter");
@@ -284,6 +316,9 @@ namespace CritterCrafter.App
             if (name.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - ext.Length);
             return Path.Combine(folder, name + ext);
         }
+
+        /// <summary>Whether <see cref="Reveal"/> can show a folder here (phones have no file browser to open).</summary>
+        public static bool CanReveal => !Application.isMobilePlatform;
 
         /// <summary>Opens the folder in the system's file browser.</summary>
         public static void Reveal(string folder)

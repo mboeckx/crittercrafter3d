@@ -23,6 +23,7 @@ namespace CritterCrafter.App
         static readonly List<Color> Recent = new List<Color>();
 
         const float W = 236, H = 262;
+        float _k = 1f;                      // bigger for fingers
 
         /// <summary>Opens beside <paramref name="anchor"/>; onChange gets every change and a final call on release.</summary>
         public void Open(Rect anchor, Color c, Action<Color, bool> onChange)
@@ -30,9 +31,12 @@ namespace CritterCrafter.App
             Color.RGBToHSV(c, out _h, out _s, out _v);
             _onChange = onChange;
             _hex = ColorUtility.ToHtmlStringRGB(c);
-            float x = Mathf.Min(anchor.x, Ui.Width - W - 8), y = anchor.yMax + 4;
-            if (y + H > Ui.Height - 8) y = Mathf.Max(8, anchor.y - H - 4);
-            Rect = new Rect(Mathf.Max(8, x), y, W, H);
+            _k = Ui.Touch ? Mathf.Clamp(Mathf.Min((Ui.Width - 16f) / W, (Ui.Height - 16f) / H), 1f, 1.45f) : 1f;
+            float w = W * _k, h = H * _k;
+            float x = Mathf.Min(anchor.x, Ui.Width - w - 8), y = anchor.yMax + 4;
+            if (y + h > Ui.Height - 8) y = Mathf.Max(8, anchor.y - h - 4);
+            if (Ui.Touch && y + h > Ui.Height - 8) y = Mathf.Max(8, Ui.Height - h - 8);
+            Rect = new Rect(Mathf.Max(8, x), y, w, h);
             IsOpen = true;
         }
 
@@ -66,14 +70,15 @@ namespace CritterCrafter.App
             Ui.Rect(r, Ui.KeyEdge);
             Ui.Rect(new Rect(r.x + 1, r.y + 1, r.width - 2, r.height - 2), Ui.Panel);
 
-            var sq = new Rect(r.x + 10, r.y + 10, 180, 150);
-            var hue = new Rect(sq.xMax + 10, sq.y, 26, sq.height);
+            float k = _k;
+            var sq = new Rect(r.x + 10 * k, r.y + 10 * k, 180 * k, 150 * k);
+            var hue = new Rect(sq.xMax + 10 * k, sq.y, 26 * k, sq.height);
             if (e.type == EventType.Repaint)
             {
                 GUI.DrawTexture(sq, _sv);
                 GUI.DrawTexture(hue, _hue);
             }
-            Ui.Ring(new Vector2(sq.x + _s * sq.width, sq.yMax - _v * sq.height), 6, _v > 0.5f ? Ui.Ink : Color.white);
+            Ui.Ring(new Vector2(sq.x + _s * sq.width, sq.yMax - _v * sq.height), 6 * k, _v > 0.5f ? Ui.Ink : Color.white);
             Ui.Rect(new Rect(hue.x - 2, hue.yMax - _h * hue.height - 1, hue.width + 4, 3), Ui.Ink);
 
             bool changed = false, final = false;
@@ -96,10 +101,10 @@ namespace CritterCrafter.App
             if (_drag != 0 && e.rawType == EventType.MouseUp) { _drag = 0; changed = final = true; e.Use(); }
 
             // hex and the current colour
-            var preview = new Rect(r.x + 10, sq.yMax + 10, 36, 22);
+            var preview = new Rect(r.x + 10 * k, sq.yMax + 10 * k, 36 * k, 22 * k);
             Ui.Swatch(preview, Current);
             GUI.SetNextControlName("ccpicker-hex");
-            var hexR = new Rect(preview.xMax + 6, preview.y, 90, 22);
+            var hexR = new Rect(preview.xMax + 6, preview.y, 90 * k, 22 * k);
             string hex = GUI.TextField(hexR, changed ? ColorUtility.ToHtmlStringRGB(Current) : _hex, 7, Ui.Field);
             if (changed) _hex = ColorUtility.ToHtmlStringRGB(Current);
             else if (hex != _hex)
@@ -111,13 +116,20 @@ namespace CritterCrafter.App
                     changed = final = true;
                 }
             }
-            GUI.Label(new Rect(hexR.xMax + 6, hexR.y + 2, 70, 20), "hex", Ui.MutedLabel);
+            GUI.Label(new Rect(hexR.xMax + 6, hexR.y + 2, 40, hexR.height - 4), "hex", Ui.MutedLabel);
+            if (Ui.Touch)
+            {
+                Ui.BeginFixedIds(0x7C420000);
+                bool done = Ui.IconButton(new Rect(r.xMax - 46, preview.y + (preview.height - 42) * 0.5f, 40, 42), UiIcon.Check, "done");
+                Ui.EndFixedIds();
+                if (done) { Close(); return; }
+            }
 
             // recent colours
-            float x = r.x + 10, y = preview.yMax + 10;
+            float x = r.x + 10 * k, y = preview.yMax + 10 * k;
             for (int i = 0; i < Recent.Count; i++)
             {
-                var sw = new Rect(x + i * 21, y, 18, 18);
+                var sw = new Rect(x + i * 21 * k, y, 18 * k, 18 * k);
                 Ui.Swatch(sw, Recent[i]);
                 if (Ui.Clicked(sw)) { Color.RGBToHSV(Recent[i], out _h, out _s, out _v); _hex = ColorUtility.ToHtmlStringRGB(Current); changed = final = true; }
             }

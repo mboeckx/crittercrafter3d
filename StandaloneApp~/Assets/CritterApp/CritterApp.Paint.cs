@@ -34,7 +34,12 @@ namespace CritterCrafter.App
                     _picker.Open(new Rect(sw2.position + _panelOrigin - _scroll, sw2.size), _paintColor2, (c, final) => _paintColor2 = c);
                 _gradientForm = (GradientForm)Ui.LabeledChoice("form", (int)_gradientForm, "linear", "radial", "mirrored");
                 if (Ui.Btn("swap colours")) { var t = _paintColor; _paintColor = _paintColor2; _paintColor2 = t; }
-                Ui.Note("Drag across a part: where you press is the start colour, where you let go the end colour. " +
+                if (Ui.Touch)
+                {
+                    _gradientEverywhere = Ui.Toggle("cover the whole creature", _gradientEverywhere);
+                    Ui.Note("Drag across a part: where you touch is the start colour, where you let go the end colour. Radial goes outwards from where you touch.");
+                }
+                else Ui.Note("Drag across a part: where you press is the start colour, where you let go the end colour. " +
                         "Radial goes outwards from where you press. Shift-drag covers the whole creature.");
             }
             if (_paintTool == PaintTool.Brush || _paintTool == PaintTool.Erase)
@@ -52,16 +57,16 @@ namespace CritterCrafter.App
                         if (Ui.ColorRow("  that colour", _eraseColor, out var sw3))
                             _picker.Open(new Rect(sw3.position + _panelOrigin - _scroll, sw3.size), _eraseColor, (c, final) => _eraseColor = c);
                         _eraseTolerance = Ui.Slider("  tolerance", _eraseTolerance, 0.02f, 1f);
-                        Ui.Note("Alt-click the creature to pick the colour to erase.");
+                        Ui.Note(Ui.Touch ? "Use the colour picker tool over the view, then tap the colour to erase." : "Alt-click the creature to pick the colour to erase.");
                     }
                     Ui.Note("The eraser brings back the colour under your brush strokes (the part colour, fill or gradient).");
                 }
-                else Ui.Note("Drag on the creature to paint. [ and ] change the size; alt-click picks a colour.");
+                else Ui.Note(Ui.Touch ? "Drag on the creature to paint. Start off the creature to turn the view instead." : "Drag on the creature to paint. [ and ] change the size; alt-click picks a colour.");
             }
-            else if (_paintTool == PaintTool.Fill) Ui.Note("Click a part to fill it. Shift-click fills the whole creature.");
+            else if (_paintTool == PaintTool.Fill) Ui.Note(Ui.Touch ? "Tap a part to fill it." : "Click a part to fill it. Shift-click fills the whole creature.");
 
             Ui.Section(_paintParts.Count == 0 ? "paint on: all parts" : $"paint on: {_paintParts.Count} part(s)");
-            Ui.Note("Tick parts to keep the brush on them, or ctrl-click parts in the view.");
+            Ui.Note(Ui.Touch ? "Tick parts to keep the brush on them, or use the target tool over the view and tap them." : "Tick parts to keep the brush on them, or ctrl-click parts in the view.");
             foreach (var s in M.shapes.Where(x => x.IsAdditive && x.visible).ToList()) PartToggle(s.id, s.name);
             foreach (var e in M.eyes.Where(x => x.visible).ToList()) PartToggle(e.id + CritterModel.EyePartOffset, e.name + "  (eye)");
             if (_paintParts.Count > 0 && Ui.Btn("paint everywhere again")) _paintParts.Clear();
@@ -187,9 +192,9 @@ namespace CritterCrafter.App
             var e = Event.current;
             bool hasHit = RaycastCreature(e.mousePosition, out var hit);
             bool brush = _paintTool == PaintTool.Brush || _paintTool == PaintTool.Erase;
-            if (e.type == EventType.Repaint && hasHit)
+            if (e.type == EventType.Repaint && hasHit && (!Ui.Touch || PointerDown))
             {
-                if (brush)
+                if (brush && !PaintTapTool)
                 {
                     var ring = _paintTool == PaintTool.Erase ? Ui.Paper : _paintColor;
                     DrawBrushOutline(hit.point, hit.normal, ring);
@@ -199,7 +204,7 @@ namespace CritterCrafter.App
                         if (Vector3.Distance(mp, hit.point) > _paintRadius * 0.5f) DrawBrushOutline(mp, CritterOps.MirrorX(hit.normal), ring);
                     }
                 }
-                GUI.Label(new Rect(e.mousePosition.x + 14, e.mousePosition.y + 8, 240, 20), PartName(hit.partId).ToLowerInvariant(), Ui.Label);
+                CursorLabel(PartName(hit.partId).ToLowerInvariant(), 240);
             }
             if (e.type == EventType.Repaint && _dragGradient)
             {
@@ -210,7 +215,7 @@ namespace CritterCrafter.App
                     _vp.WorldCircle(_gradStart, -_vp.Cam.transform.forward, Vector3.Distance(_gradStart, _gradEnd), 1f, Ui.Ink);
             }
 
-            if (LeftDownInView(e) && hasHit)
+            if (LeftDownInView(e) && hasHit && !PaintTapTool)
             {
                 if (e.alt)
                 {
@@ -252,7 +257,7 @@ namespace CritterCrafter.App
             else if (_dragGradient && e.rawType == EventType.MouseUp)
             {
                 _dragGradient = false;
-                if (Vector3.Distance(_gradStart, _gradEnd) > 1e-4f) AddGradient(e.shift);
+                if (Vector3.Distance(_gradStart, _gradEnd) > 1e-4f) AddGradient(e.shift || (Ui.Touch && _gradientEverywhere));
                 e.Use();
             }
             else if (_painting && e.type == EventType.MouseDrag)

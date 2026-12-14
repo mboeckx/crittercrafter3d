@@ -59,13 +59,13 @@ The window doesn't use Unity's stock toolbars and help boxes. It has warm neutra
 
 <img src="Documentation~/images/app-icon.png" width="96" align="right" alt="App icon">
 
-The same tool also runs as its own program on Windows, macOS and Linux, for people who don't use Unity. It has the same six steps on the same core, so creatures look and behave the same. Its icon is the sample creature, drawn by the same code as the library icons.
+The same tool also runs as its own program on Windows, macOS, Linux and Android phones and tablets, for people who don't use Unity. It has the same six steps on the same core, so creatures look and behave the same. Its icon is the sample creature, drawn by the same code as the library icons.
 
 It is a small Unity project in `StandaloneApp~/` that uses this package. You build it once with Unity, and the result runs without Unity installed:
 
 1. In Unity Hub, **Add project from disk** and choose the `StandaloneApp~` folder (it is set up for Unity 6.6, 6000.6.11f1; older versions from 2021.3 should also work, with the Build Support module for each platform you want).
 2. When it opens, it sets itself up: an empty scene, two materials and the player settings.
-3. Use the **Critter Crafter App** menu: *Build for Windows*, *Build for macOS* or *Build for Linux*. The app lands in `StandaloneApp~/Builds/<platform>/`. You can also press Play to try it inside Unity.
+3. Use the **Critter Crafter App** menu: *Build for Windows*, *Build for macOS*, *Build for Linux* or *Build for Android (.apk)*. The app lands in `StandaloneApp~/Builds/<platform>/`. You can also press Play to try it inside Unity (*Touch interface on desktop* in the same menu shows the phone interface there).
 
 From a terminal:
 
@@ -79,6 +79,7 @@ What is different from the Unity tool:
 * **Export.** **glTF (.glb)** carries the skinned mesh, the texture, the ink outline, every clip and a separate *Blink* animation. It opens in Blender, Godot, Unreal, three.js and most 3D tools, and Unity can import it with a glTF package. Static OBJ + PNG and the texture alone are also available.
 * **Controls.** Right-drag (or Alt+left-drag) turns the view, middle-drag (or Shift+right-drag) pans, the wheel zooms and F frames the creature. W/E/R/Y switch the handles between move, rotate, scale and all three at once. Ctrl+Z / Ctrl+Shift+Z undo and redo, Ctrl+S saves, and keys 1-6 jump between the steps. The **ui** button in the top bar (or Ctrl + / Ctrl − / Ctrl 0) makes everything bigger for high-DPI screens, and **dark** switches to dark mode. The **gif** button records an animated GIF of the view: one pass of the current clip in the Animate step, a turntable everywhere else (size, speed and turn time are in the Export step; files go to `Exports`). In the Animate step Ctrl+C / Ctrl+V copy and paste keys. In the Build step Ctrl+D duplicates and Ctrl+Shift+D places a copy where you click.
 * Undo keeps the last 120 steps while the app is open.
+* **Phones and tablets (Android).** A touch interface made for fingers: a top bar (menu, undo, redo), the six steps as icons along the bottom on a tall screen or down the left on a square or wide one, and each step's controls in a sheet that slides up from the bottom (drag its edge or tap the arrow: closed, half or full) or sits on the right (it hides to give the view the room). Hold any icon to see what it does. In the view, one finger uses the tool when it starts on the creature and turns the view when it starts beside it, two fingers move and pinch-zoom, and a tap selects or places. The tools that need a key on a desktop are buttons over the view: move/turn/size handles, box select, select several, snap, symmetry, keep placing, the colour picker and *paint only on these parts*, with upright sliders for the brush size and strength. Android's back button closes what is open, one thing at a time. The interface keeps out of notches and rounded corners, follows the phone's rotation and has its own size setting in the menu. Files stay in the app's own storage (`Android/data/com.crittercrafter.app/files` on a computer over USB); exports and gifs are also copied to `Download/Critter Crafter`, where the files app and gallery see them. The updater opens the release page for the new `.apk`. To install, open the `.apk` on the phone and allow installs from the browser or files app when asked (Android 8 or later, 64-bit).
 * **Crash recovery.** While a creature has unsaved changes, the app writes it to a recovery file every few seconds (in the app's data folder, under `recovery`). After a crash the next start offers to restore it. The file is deleted when you save or close normally.
 * **Empty start.** The app opens on an empty canvas; *open the sample creature* is under *add parts*.
 * **Updates.** The app checks GitHub for a newer release when it starts (at most twice a day; switch it off in the Export step, which also shows the version and has *check now*). *Update now* downloads the build for your system and restarts into it. The repository's releases must be public for the app to see them; with a private repository the check finds nothing and says so. A fork can point the updater at its own releases by changing `Updater.Repository` in `StandaloneApp~/Assets/CritterApp/Updater.cs`.
@@ -112,6 +113,29 @@ The tool is MIT licensed (see `LICENSE`). **Creatures you make with it are entir
 
 A checklist under the settings shows triangles, vertices, bones, texture and position range against the limits. In the app the export step can also switch the mode on for one export only. Pyrite64 imports glTF from Blender with **fast64** materials, so open the exported `.glb` in Blender, give its material a fast64 setup (the texture and vertex colours are already in the file) and export it for Pyrite64. The limits come from the tiny3d documentation. Pyrite64's own model page could not be read when this was written, so treat the texture size and the x16 import scale as defaults to check.
 
+## Models from a description or a picture (with Claude)
+
+The repository includes a [Claude Code](https://claude.com/claude-code) skill, `critter-model` (in `.claude/skills/`).
+Ask Claude, working in this repository, for a creature ("a grumpy owl with a top hat", or a reference picture of
+your mascot) and it writes a **recipe**: a short JSON list of the same shapes, eyes, mouths and paint you'd place
+by hand. It builds the recipe with the command-line builder, looks at the rendered views, corrects proportions and
+placement over a few rounds (with a picture, also by overlaying the silhouettes), and hands you a `.critter` file
+to open and keep editing in the app or the Unity tool, plus a rigged `.glb` and OBJ + PNG. The shapes are still
+generated by the tool's own maths: no AI-generated meshes or textures.
+
+The builder works on its own too:
+
+```
+Tools~/critter my-creature.json --draft        # quick build + six-view preview (a second or two)
+Tools~/critter my-creature.json                # full quality: .critter, .glb, .obj + .png, preview
+Tools~/critter some.critter --view 30 15       # render a saved creature from one angle
+Tools~/critter my-creature.json --preview gif  # an animated turntable GIF instead of the still preview
+Tools~/critter some.critter --gif-clip Idle    # a GIF of one of its animation clips
+```
+
+It needs the .NET 8 SDK and fetches Unity's reference assemblies from NuGet on first use. The recipe format is
+described in `.claude/skills/critter-model/reference.md`, with examples next to it.
+
 ## Status and limitations
 
 * **The standalone app hasn't been built or run yet.** It compiles against Unity's reference assemblies and uses the same tested core, but its interface, camera and handles have only been checked by reading the code. The glTF files it writes have been checked by `Tools~/check_glb.py` (structure, accessor bounds, skin matrices, winding, animation data, and a skinned render), but not yet by the official Khronos validator.
@@ -137,6 +161,9 @@ dotnet run -c Release --project "Tools~/CoreTests" -p:UnityLib=<folder> -- <outp
 # write a contact sheet of all library icons (icons.ppm), dark and light skin
 dotnet run -c Release --project "Tools~/CoreTests" -p:UnityLib=<folder> -- <output folder> icons
 
+# build a recipe (or a .critter) into .critter, .glb, OBJ + PNG and a preview (see "Models from a description")
+Tools~/critter .claude/skills/critter-model/examples/frog.json --draft
+
 # render an OBJ + texture to a PNG contact sheet (numpy + Pillow)
 python3 "Tools~/render_obj.py" critter.obj critter.ppm render.png
 
@@ -153,7 +180,7 @@ Reference assemblies are available on NuGet, for example the `Unity3D.SDK` packa
 `.github/workflows/build.yml` runs on every pull request and every push to `main`:
 
 1. the compile check, the headless tests and the glTF check (no Unity needed);
-2. a Windows build of the desktop app (macOS and Linux are switched off in the workflow for now) with [GameCI](https://game-ci.com) and Unity 6.6 (the version in `StandaloneApp~/ProjectSettings/ProjectVersion.txt`);
-3. a GitHub release with the zip: a pre-release `pr-<number>` for a pull request (replaced on each push), and `v<version>` from `package.json` for `main`.
+2. a Windows build of the desktop app and an Android `.apk` (macOS and Linux are switched off in the workflow for now) with [GameCI](https://game-ci.com) and Unity 6.6 (the version in `StandaloneApp~/ProjectSettings/ProjectVersion.txt`);
+3. a GitHub release with the zip and the `.apk`: a pre-release `pr-<number>` for a pull request (replaced on each push), and `v<version>` from `package.json` for `main`.
 
-Steps 2 and 3 need the repository secrets `UNITY_EMAIL` and `UNITY_PASSWORD` (a Personal licence needs nothing else; add `UNITY_SERIAL` for a Plus/Pro seat). Use a separate Unity account just for CI, without two-factor sign-in: a headless build can't answer a verification prompt. Without the secrets only step 1 runs. If you switch macOS and Linux back on, the builds run one after another so they never need more than one seat.
+Steps 2 and 3 need the repository secrets `UNITY_EMAIL` and `UNITY_PASSWORD` (a Personal licence needs nothing else; add `UNITY_SERIAL` for a Plus/Pro seat). Use a separate Unity account just for CI, without two-factor sign-in: a headless build can't answer a verification prompt. Without the secrets only step 1 runs. The `.apk` is debug-signed unless `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASS`, `ANDROID_KEYALIAS_NAME` and `ANDROID_KEYALIAS_PASS` are set; a debug-signed copy installs, but a phone only updates an app signed with the same key, so set them before handing builds out. If you switch macOS and Linux back on, the builds run one after another so they never need more than one seat.

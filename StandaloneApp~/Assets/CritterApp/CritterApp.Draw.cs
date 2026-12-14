@@ -121,8 +121,8 @@ namespace CritterCrafter.App
         /// <summary>Handles a tube stroke drawn in the view. Returns true while the tool owns the mouse.</summary>
         bool DrawStrokeInView(Event e)
         {
-            if (e.type == EventType.Repaint && _vp.Area.Contains(e.mousePosition) && !_airStroking)
-                GUI.Label(new Rect(e.mousePosition.x + 14, e.mousePosition.y + 8, 200, 20), "draw a tube", Ui.Label);
+            if (e.type == EventType.Repaint && _vp.Area.Contains(e.mousePosition) && !_airStroking && !Ui.Touch)
+                CursorLabel("draw a tube", 200);
             if (e.type == EventType.Repaint && _airStrokeGui.Count > 1) Ui.Polyline(_airStrokeGui, Mathf.Max(2f, _airThickness * 2f / _vp.WorldSize(_airPlanePoint, 1f)), Ui.ClaySoft, false);
             if (e.type == EventType.Repaint && _airStrokeGui.Count > 1) Ui.Polyline(_airStrokeGui, 2f, Ui.Clay, false);
 

@@ -1,4 +1,4 @@
-# Checks the package and builds the desktop app for Windows (macOS and Linux are switched off for now).
+# Checks the package and builds the app for Windows and Android (macOS and Linux are switched off for now).
 #
 #   pull request  -> tests, then builds, published as a pre-release named "PR #<n>" (replaced on every push)
 #   push to main  -> tests, then builds, published as the release v<package.json version>
@@ -8,6 +8,12 @@
 #   UNITY_EMAIL     Unity ID e-mail      } enough for a Personal (free) licence
 #   UNITY_PASSWORD  Unity ID password    } (use a CI-only Unity account without two-factor sign-in)
 #   UNITY_SERIAL    optional, only for a Plus/Pro seat
+# Optional, to sign the Android .apk with your own key (without them it is debug-signed: it installs, but a
+# phone can't update one signed differently, so the copy there has to be uninstalled first):
+#   ANDROID_KEYSTORE_BASE64  the .keystore file, base64-encoded
+#   ANDROID_KEYSTORE_PASS    its password
+#   ANDROID_KEYALIAS_NAME    the key's alias
+#   ANDROID_KEYALIAS_PASS    the key's password
 # GameCI activates the licence for each build and returns the seat afterwards.
 # Without the secrets (and on pull requests from forks, which can't see secrets) only the tests run.
 
@@ -61,6 +67,23 @@ jobs:
           pip install --quiet numpy pillow
           python3 "Tools~/check_glb.py" "$RUNNER_TEMP/test-out/critter.glb" "$RUNNER_TEMP/test-out/critter-glb.png"
 
+      - name: Build the example recipes with the command-line builder
+        # The critter-model skill (.claude/skills) relies on Tools~/critter; keep its examples building and their
+        # .critter output reading back unchanged.
+        run: |
+          for r in .claude/skills/critter-model/examples/*.json; do
+            n=$(basename "$r" .json)
+            UNITY_LIB="$UNITY_LIB" "Tools~/critter" "$r" --draft --preview both --gif-seconds 1 --out "$RUNNER_TEMP/test-out/recipes/$n" | tee "$RUNNER_TEMP/recipe.log"
+            if grep -q '^warning' "$RUNNER_TEMP/recipe.log"; then echo "::error::$r builds with warnings"; exit 1; fi
+            c=$(ls "$RUNNER_TEMP/test-out/recipes/$n"/*.critter)
+            UNITY_LIB="$UNITY_LIB" "Tools~/critter" "$c" --draft --out "$RUNNER_TEMP/test-out/recipes/$n/again"
+            cmp "$c" "$RUNNER_TEMP/test-out/recipes/$n/again/$(basename "$c")"
+            python3 "Tools~/check_glb.py" "$RUNNER_TEMP/test-out/recipes/$n"/*.glb "$RUNNER_TEMP/test-out/recipes/$n/glb.png"
+            python3 -c "import sys; from PIL import Image; im = Image.open(sys.argv[1]); assert im.n_frames > 1, 'gif has one frame'; print(sys.argv[1], im.n_frames, 'frames')" "$RUNNER_TEMP/test-out/recipes/$n"/*_preview.gif
+          done
+          # an animation clip as a GIF, from the sample's Idle clip
+          UNITY_LIB="$UNITY_LIB" "Tools~/critter" --sample --draft --gif-clip Idle --preview-only --out "$RUNNER_TEMP/test-out/recipes/sample"
+
       - uses: actions/upload-artifact@v4
         with:
           name: test-output
@@ -97,6 +120,7 @@ jobs:
       matrix:
         include:
           - { name: Windows, targetPlatform: StandaloneWindows64 }
+          - { name: Android, targetPlatform: Android }
           # macOS and Linux are switched off for now; add them back with:
           # - { name: macOS, targetPlatform: StandaloneOSX }
           # - { name: Linux, targetPlatform: StandaloneLinux64 }
@@ -129,18 +153,35 @@ jobs:
           buildMethod: CritterCrafter.App.EditorTools.CritterAppBuild.BuildForCI
           # Unity 6.6 editor images are only published in GameCI's image series 4.
           containerRegistryImageVersion: '4'
+          # Android: a plain .apk, signed with the release key when the secrets are there.
+          androidExportType: androidPackage
+          androidKeystoreName: ${{ matrix.targetPlatform == 'Android' && 'critter-release.keystore' || '' }}
+          androidKeystoreBase64: ${{ matrix.targetPlatform == 'Android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          androidKeystorePass: ${{ matrix.targetPlatform == 'Android' && secrets.ANDROID_KEYSTORE_PASS || '' }}
+          androidKeyaliasName: ${{ matrix.targetPlatform == 'Android' && secrets.ANDROID_KEYALIAS_NAME || '' }}
+          androidKeyaliasPass: ${{ matrix.targetPlatform == 'Android' && secrets.ANDROID_KEYALIAS_PASS || '' }}
 
-      - name: Zip
+      - name: Package
         run: |
           version=$(jq -r .version package.json)
           cd "build/${{ matrix.targetPlatform }}"
-          zip -qr -y "$GITHUB_WORKSPACE/CritterCrafter-$version-${{ matrix.name }}.zip" .
-          ls -la "$GITHUB_WORKSPACE"/*.zip
+          ls -la
+          if [ "${{ matrix.targetPlatform }}" = "Android" ]; then
+            # the phone installs the .apk itself, so it ships as it is
+            apk=$(find . -maxdepth 2 -name '*.apk' | head -n 1)
+            [ -n "$apk" ] || { echo "::error::no .apk in the build output"; exit 1; }
+            cp "$apk" "$GITHUB_WORKSPACE/CritterCrafter-$version-${{ matrix.name }}.apk"
+          else
+            zip -qr -y "$GITHUB_WORKSPACE/CritterCrafter-$version-${{ matrix.name }}.zip" .
+          fi
+          ls -la "$GITHUB_WORKSPACE"/CritterCrafter-*
 
       - uses: actions/upload-artifact@v4
         with:
           name: CritterCrafter-${{ matrix.name }}
-          path: CritterCrafter-*.zip
+          path: |
+            CritterCrafter-*.zip
+            CritterCrafter-*.apk
           if-no-files-found: error
 
   release:
@@ -173,15 +214,15 @@ jobs:
             tag="pr-$PR_NUMBER"
             # One pre-release per pull request, rebuilt on every push.
             gh release delete "$tag" --cleanup-tag --yes 2>/dev/null || true
-            gh release create "$tag" dist/*.zip --prerelease --target "$HEAD_SHA" \
+            gh release create "$tag" dist/* --prerelease --target "$HEAD_SHA" \
               --title "Critter Crafter $version (PR #$PR_NUMBER)" \
               --notes "Test build of pull request #$PR_NUMBER: $PR_TITLE (commit $HEAD_SHA). Replaced on every push to the pull request."
           else
             tag="v$version"
             if gh release view "$tag" >/dev/null 2>&1; then
-              gh release upload "$tag" dist/*.zip --clobber
+              gh release upload "$tag" dist/* --clobber
             else
-              gh release create "$tag" dist/*.zip --target "$HEAD_SHA" --title "Critter Crafter $version" \
-                --notes "See CHANGELOG.md for what's new. The macOS build is not signed: right-click the app and choose Open the first time."
+              gh release create "$tag" dist/* --target "$HEAD_SHA" --title "Critter Crafter $version" \
+                --notes "See CHANGELOG.md for what's new. Android: download the .apk on the phone and open it (allow installs from your browser or files app when asked)."
             fi
           fi

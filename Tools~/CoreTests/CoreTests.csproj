@@ -14,6 +14,7 @@
     <Compile Include="*.cs" />
     <Compile Include="../../StandaloneApp~/Assets/CritterApp/Recovery.cs" />
     <Compile Include="../../StandaloneApp~/Assets/CritterApp/Updater.cs" />
+    <Compile Include="../../StandaloneApp~/Assets/CritterApp/UiIconArt.cs" />
     <Reference Include="UnityEngine"><HintPath>$(UnityLib)/UnityEngine.dll</HintPath></Reference>
   </ItemGroup>
 </Project>

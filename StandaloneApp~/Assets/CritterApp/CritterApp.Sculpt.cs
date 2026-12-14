@@ -16,7 +16,8 @@ namespace CritterCrafter.App
         void DrawSculpt()
         {
             Ui.Section("sculpt (liquify)");
-            Ui.Note("Grab drags the surface around, like liquify. Inflate and deflate push it out or in as you paint. [ and ] change the brush size.");
+            Ui.Note(Ui.Touch ? "Grab drags the surface around, like liquify. Inflate and deflate push it out or in as you paint. Start a drag off the creature to turn the view."
+                             : "Grab drags the surface around, like liquify. Inflate and deflate push it out or in as you paint. [ and ] change the brush size.");
             symmetry = Ui.Toggle("symmetry (mirror strokes across the middle)", symmetry);
             _sculptMode = (SculptMode)Ui.Choice((int)_sculptMode, "grab", "inflate", "deflate");
             _brushRadius = Ui.LogSlider("brush size", _brushRadius, SculptMin, SculptMax);
@@ -32,7 +33,7 @@ namespace CritterCrafter.App
         {
             var e = Event.current;
             bool hasHit = RaycastCreature(e.mousePosition, out var hit);
-            if (e.type == EventType.Repaint && (hasHit || _strokeActive))
+            if (e.type == EventType.Repaint && (hasHit || _strokeActive) && (!Ui.Touch || _strokeActive))
             {
                 var c = _sculptMode == SculptMode.Grab ? Ui.Clay : _sculptMode == SculptMode.Inflate ? new Color(0.95f, 0.75f, 0.55f) : Ui.Keep;
                 var p = _strokeActive && _sculptMode == SculptMode.Grab ? _strokeLast : hit.point;

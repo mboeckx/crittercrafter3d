@@ -16,6 +16,43 @@ namespace CritterCrafter.App
         int _drag;                        // 0 none, 1 orbit, 2 pan
         Vector3 _framePivot; float _frameDistance; float _frameT = 1f;
 
+        /// <summary>
+        /// Touch mode: a left press that no tool took turns the view once it slides, and a press that
+        /// doesn't slide is reported as a tap (see <see cref="TakeTap"/>). Two-finger moves come in through
+        /// <see cref="Pan"/> and <see cref="Zoom"/>.
+        /// </summary>
+        public bool TouchMode;
+        Vector2 _downAt, _lastAt, _tapAt;
+        bool _moved, _tap;
+
+        /// <summary>A tap on the view since the last call (touch mode), in GUI coordinates.</summary>
+        public bool TakeTap(out Vector2 at)
+        {
+            at = _tapAt;
+            bool t = _tap; _tap = false;
+            return t;
+        }
+
+        /// <summary>Stops a turn or pan in progress (a second finger came down).</summary>
+        public void CancelDrag() { _drag = 0; _tap = false; }
+
+        /// <summary>Slides the view by a GUI-pixel delta (the scene follows the fingers).</summary>
+        public void Pan(Vector2 guiDelta)
+        {
+            if (Cam == null) return;
+            float k = Distance * 2f * Mathf.Tan(Cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Max(1f, Area.height);
+            Pivot += (-Cam.transform.right * guiDelta.x + Cam.transform.up * guiDelta.y) * k;
+            _frameT = 1f;
+        }
+
+        /// <summary>Zooms in by <paramref name="factor"/> (fingers spreading apart: above 1).</summary>
+        public void Zoom(float factor)
+        {
+            if (factor <= 0f) return;
+            Distance = Mathf.Clamp(Distance / factor, 0.05f, 200f);
+            _frameT = 1f;
+        }
+
         public void Apply()
         {
             if (Cam == null) return;
@@ -50,6 +87,22 @@ namespace CritterCrafter.App
             bool over = Area.Contains(e.mousePosition);
             switch (e.type)
             {
+                case EventType.MouseDown when over && TouchMode && e.button == 0 && !e.alt:
+                    _drag = 1; _moved = false; _downAt = _lastAt = e.mousePosition;
+                    e.Use(); return true;
+                case EventType.MouseDrag when TouchMode && _drag == 1:
+                {
+                    if (!_moved && (e.mousePosition - _downAt).magnitude < 9f) { e.Use(); return true; }
+                    _moved = true;
+                    var d = e.mousePosition - _lastAt; _lastAt = e.mousePosition;
+                    Yaw += d.x * 0.45f;
+                    Pitch = Mathf.Clamp(Pitch + d.y * 0.45f, -89f, 89f);
+                    _frameT = 1f;
+                    e.Use(); return true;
+                }
+                case EventType.MouseUp when TouchMode && _drag == 1:
+                    if (!_moved) { _tap = true; _tapAt = e.mousePosition; }
+                    _drag = 0; e.Use(); return true;
                 case EventType.MouseDown when over:
                     if (e.button == 1 && !e.shift || e.button == 0 && e.alt) _drag = 1;
                     else if (e.button == 2 || e.button == 1 && e.shift) _drag = 2;
@@ -145,6 +198,12 @@ namespace CritterCrafter.App
         public enum Mode { Move, Rotate, Scale, All }
 
         public bool Dragging => _axis >= 0;
+        /// <summary>Snap moves to 5 cm and turns to 15 degrees without holding ctrl (the touch snap toggle).</summary>
+        public static bool Snap;
+        static float GrabTolerance => Ui.Touch ? 20f : 8f;
+        static float CentreTolerance => Ui.Touch ? 20f : 9f;
+        /// <summary>Drops a drag in progress (a second finger came down).</summary>
+        public void Cancel() { _axis = -1; }
         /// <summary>What the current drag does: move, rotate or scale (also in All mode).</summary>
         public Mode ActiveMode => _active;
         int _axis = -1;                   // 0..2 axis, 3 centre
@@ -173,7 +232,7 @@ namespace CritterCrafter.App
             var c = vp.ToGui(pos);
             if (c.z <= 0) return false;
             Vector2 c2 = c;
-            float len = vp.WorldSize(pos, 70f);
+            float len = vp.WorldSize(pos, Ui.Touch ? 88f : 70f);
             float ringR = RingRadius(mode, len);
 
             if (e.type == EventType.MouseMove || e.type == EventType.Repaint && !Dragging)
@@ -221,7 +280,7 @@ namespace CritterCrafter.App
                     if (!_plane.Raycast(ray, out float d)) return false;
                     var delta = ray.GetPoint(d) - _startHit;
                     if (_axis < 3) delta = Axes[_axis] * Vector3.Dot(delta, Axes[_axis]);
-                    if (e.control || e.command) delta = Snap(delta, 0.05f);
+                    if (e.control || e.command || Snap) delta = SnapVec(delta, 0.05f);
                     pos = _startPos + delta;
                     return true;
                 }
@@ -239,7 +298,7 @@ namespace CritterCrafter.App
                         float screenR = Mathf.Max(20f, ((Vector2)vp.ToGui(pos + vp.Cam.transform.right * ringR) - c2).magnitude);
                         angle = t.sqrMagnitude > 1e-4f ? Vector2.Dot(mouse - _startMouse, t.normalized) / screenR * Mathf.Rad2Deg : 0f;
                     }
-                    if (e.control || e.command) angle = Mathf.Round(angle / 15f) * 15f;
+                    if (e.control || e.command || Snap) angle = Mathf.Round(angle / 15f) * 15f;
                     var axis = _axis == 3 ? -vp.Cam.transform.forward : Axes[_axis];
                     rot = Quaternion.AngleAxis(angle, axis) * _startRot;
                     return true;
@@ -265,21 +324,21 @@ namespace CritterCrafter.App
             }
         }
 
-        static Vector3 Snap(Vector3 v, float s) => new Vector3(Mathf.Round(v.x / s) * s, Mathf.Round(v.y / s) * s, Mathf.Round(v.z / s) * s);
+        static Vector3 SnapVec(Vector3 v, float s) => new Vector3(Mathf.Round(v.x / s) * s, Mathf.Round(v.y / s) * s, Mathf.Round(v.z / s) * s);
 
         int Pick(Viewport vp, Mode mode, Vector3 pos, Quaternion rot, float len, Vector2 m, out Mode sub)
         {
             sub = mode == Mode.All ? Mode.Move : mode;
             Vector2 c = vp.ToGui(pos);
-            if ((m - c).magnitude < 9f) return 3;
-            int best = -1; float bestD = 8f;
+            if ((m - c).magnitude < CentreTolerance) return 3;
+            int best = -1; float bestD = GrabTolerance;
             if (mode == Mode.All)
             {
                 // small scale boxes first, then arrow heads, then rings
                 for (int i = 0; i < 3; i++)
                 {
                     Vector2 box = vp.ToGui(pos + rot * Axes[i] * len * ScaleK);
-                    float d = Mathf.Max(Mathf.Abs(m.x - box.x), Mathf.Abs(m.y - box.y)) - 3f;
+                    float d = Mathf.Max(Mathf.Abs(m.x - box.x), Mathf.Abs(m.y - box.y)) - (Ui.Touch ? 6f : 3f);
                     if (d < bestD) { bestD = d; best = i; sub = Mode.Scale; }
                 }
                 if (best >= 0) return best;
@@ -358,20 +417,21 @@ namespace CritterCrafter.App
                     Vector2 tip = vp.ToGui(pos + rot * Axes[i] * ScaleLength(mode, len));
                     if (!all) Ui.Line(c, tip, h ? 3f : 2f, col);
                     else Ui.Line(c, tip, 1f, new Color(col.r, col.g, col.b, 0.6f));
-                    float b = h ? 5f : 4f;
+                    float b = (h ? 5f : 4f) * (Ui.Touch ? 1.5f : 1f);
                     Ui.Rect(new Rect(tip.x - b, tip.y - b, b * 2, b * 2), col);
                 }
             }
             var cc = hot == 3 ? Ui.Clay : Ui.Ink;
-            if (mode == Mode.Rotate) Ui.Ring(c, 7, cc);
-            else Ui.Outline(new Rect(c.x - 6, c.y - 6, 12, 12), cc);
+            float cr = Ui.Touch ? 10f : 6f;
+            if (mode == Mode.Rotate) Ui.Ring(c, cr + 1f, cc);
+            else Ui.Outline(new Rect(c.x - cr, c.y - cr, cr * 2, cr * 2), cc);
         }
 
         static void DrawRing(Viewport vp, Vector3 pos, int i, float r, Vector3 view, bool hot)
         {
             var col = AxisColor(i);
             if (hot) col = Color.Lerp(col, Color.white, 0.35f);
-            float w = hot ? 3f : 2f;
+            float w = (hot ? 3f : 2f) + (Ui.Touch ? 1f : 0f);
             // the far half of each ring is drawn faint
             Vector3? prev = null;
             foreach (var p in Ring(pos, Axes[i], r))
@@ -389,7 +449,7 @@ namespace CritterCrafter.App
         {
             var col = AxisColor(i);
             if (hot) col = Color.Lerp(col, Color.white, 0.35f);
-            float w = hot ? 3f : 2f;
+            float w = (hot ? 3f : 2f) + (Ui.Touch ? 1f : 0f);
             Vector2 tip = vp.ToGui(tipWorld);
             Ui.Line(c, tip, w, col);
             var d = (tip - c).normalized; var n = new Vector2(-d.y, d.x);

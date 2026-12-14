@@ -99,7 +99,8 @@ namespace CritterCrafter.App
                     return p;
                 });
                 _lastGifPath = path;
-                Toast("saved " + Path.GetFileName(path) + " in your exports folder");
+                string shared = AndroidFiles.CopyToDownloads(path);
+                Toast(shared != null ? "saved " + shared : "saved " + Path.GetFileName(path) + " in your exports folder");
             }
             catch (Exception ex) { Toast("could not save the gif: " + ex.Message, true); }
             finally { _gifBusy = false; }
