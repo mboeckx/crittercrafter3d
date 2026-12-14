@@ -3,6 +3,7 @@
 ## Unreleased
 - **Models from a description or a reference picture with Claude**: a Claude Code skill (`.claude/skills/critter-model`) that writes a creature as a recipe of shapes, eyes, mouths and paint, builds it, looks at the renders, corrects it over a few rounds (comparing silhouettes and colours with a reference picture when there is one), and delivers a `.critter` file to keep editing in the app, a rigged `.glb` and OBJ + PNG.
 - **Command-line builder** `Tools~/critter`: a JSON recipe or a `.critter` file in; `.critter`, `.glb`, OBJ + MTL + PNG and a six-view (or single-angle) preview out, with no Unity install. Eyes, mouths and paint dabs snap onto the surface; mirrored parts, cuts, sketches, sculpt strokes, the storybook look and the auto rig all work from the recipe. The report lists the size, parts that float free of the body, parts that don't show, and where each eye and mouth landed.
+- The builder can make its preview an **animated GIF** (`--preview gif`, or `both`): a turntable, or with `--gif-clip` one pass of an animation clip, posed on the CPU with the exported skin weights.
 
 ## 0.7.0
 - **New shapes take the size of the last one.** Placing a shape from a tile again gives it the size and shape settings (roundness, taper, bend, detail, a spline's points) of the last one placed from that tile, as it is now, so resizing one carries over to the next. On by default; switch it off under *add parts*.

@@ -20,15 +20,21 @@ static class Program
   --out DIR          output folder (default: next to the input)
   --draft            quick build for iterating: coarse mesh, 512 texture
   --quality Q        Draft, Normal (default: the recipe's), High or Ultra
-  --preview-only     write the preview sheet only (no .critter / .glb / .obj)
+  --preview-only     write the preview only (no .critter / .glb / .obj)
+  --preview KIND     png (default: the six-view sheet, or one view with --view), gif (an animated preview
+                     instead), or both
   --view YAW PITCH   one large, unlabelled view from this angle instead of the sheet
                      (yaw 0 = face, 90 = the +X side, 180 = back; pitch 90 = from above)
   --size N           pixels per view (default 400; 800 with --view)
   --unlit            show the paint colours without shading
+  --gif-clip NAME    the GIF plays this animation clip (from a .critter made in the app) instead of turning
+                     the creature around; seen from --view (default 35 15)
+  --gif-seconds S    turntable: seconds for one full turn (default 4)
+  --gif-fps N        frames per second (default 15)
   --sample           ignore the input and build the built-in sample creature (as a .critter to start from)
 
 Writes <name>.critter (open in the app or the Unity tool), <name>.glb (rigged, for Blender / Godot / Unity /
-three.js), <name>.obj + .mtl + <name>.png, and <name>_preview.png.";
+three.js), <name>.obj + .mtl + <name>.png, and <name>_preview.png and/or <name>_preview.gif.";
 
     static int Main(string[] args)
     {
@@ -37,6 +43,7 @@ three.js), <name>.obj + .mtl + <name>.png, and <name>_preview.png.";
         string input = null, outDir = null, quality = null;
         bool draft = false, previewOnly = false, unlit = false, sample = false;
         float? yaw = null, pitch = null; int size = 0;
+        string previewKind = "png", gifClip = null; float gifSeconds = 4f; int gifFps = 15;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
@@ -47,6 +54,11 @@ three.js), <name>.obj + .mtl + <name>.png, and <name>_preview.png.";
                 case "--preview-only": previewOnly = true; break;
                 case "--view": yaw = float.Parse(args[++i]); pitch = float.Parse(args[++i]); break;
                 case "--size": size = int.Parse(args[++i]); break;
+                case "--preview": previewKind = args[++i].ToLowerInvariant(); break;
+                case "--gif": previewKind = "gif"; break;
+                case "--gif-clip": gifClip = args[++i]; if (previewKind == "png") previewKind = "gif"; break;
+                case "--gif-seconds": gifSeconds = float.Parse(args[++i]); break;
+                case "--gif-fps": gifFps = int.Parse(args[++i]); break;
                 case "--unlit": unlit = true; break;
                 case "--sample": sample = true; break;
                 case "-h": case "--help": Console.WriteLine(Usage); return 0;
@@ -56,6 +68,8 @@ three.js), <name>.obj + .mtl + <name>.png, and <name>_preview.png.";
             }
         }
         if (input == null && !sample) { Console.Error.WriteLine(Usage); return 2; }
+        if (previewKind != "png" && previewKind != "gif" && previewKind != "both") { Console.Error.WriteLine("--preview is png, gif or both"); return 2; }
+        gifFps = Math.Clamp(gifFps, 2, 50);
 
         CritterModel model; string name; var warnings = new List<string>();
         try
@@ -93,13 +107,23 @@ three.js), <name>.obj + .mtl + <name>.png, and <name>_preview.png.";
         Report(model, built, q, buildMs, warnings);
 
         // preview
-        sw.Restart();
-        var views = yaw.HasValue ? new[] { new Renderer.View(null, yaw.Value, pitch.Value) } : Renderer.Sheet;
-        int cell = size > 0 ? size : yaw.HasValue ? 800 : 400;
-        var sheet = Renderer.RenderSheet(built.mesh, built.canvas?.pixels, built.textureSize, views, cell, 3, unlit);
-        string previewPath = Path.Combine(outDir, slug + "_preview.png");
-        File.WriteAllBytes(previewPath, Renderer.ToPng(sheet));
-        Console.WriteLine($"preview  {previewPath}  ({sw.ElapsedMilliseconds} ms)");
+        if (previewKind != "gif")
+        {
+            sw.Restart();
+            var views = yaw.HasValue ? new[] { new Renderer.View(null, yaw.Value, pitch.Value) } : Renderer.Sheet;
+            int cell = size > 0 ? size : yaw.HasValue ? 800 : 400;
+            var sheet = Renderer.RenderSheet(built.mesh, built.canvas?.pixels, built.textureSize, views, cell, 3, unlit);
+            string previewPath = Path.Combine(outDir, slug + "_preview.png");
+            File.WriteAllBytes(previewPath, Renderer.ToPng(sheet));
+            Console.WriteLine($"preview  {previewPath}  ({sw.ElapsedMilliseconds} ms)");
+        }
+        if (previewKind != "png")
+        {
+            sw.Restart();
+            string gifPath = Path.Combine(outDir, slug + "_preview.gif");
+            if (!WriteGif(gifPath, model, built, gifClip, yaw, pitch, size > 0 ? size : 400, gifSeconds, gifFps, unlit, out string what)) return 1;
+            Console.WriteLine($"preview  {gifPath}  ({what}, {new FileInfo(gifPath).Length / 1024} KB, {sw.ElapsedMilliseconds} ms)");
+        }
 
         if (!previewOnly)
         {
@@ -115,6 +139,47 @@ three.js), <name>.obj + .mtl + <name>.png, and <name>_preview.png.";
             Console.WriteLine($"obj      {Path.Combine(outDir, slug + ".obj")} (+ .mtl, .png)");
         }
         return 0;
+    }
+
+    /// <summary>
+    /// An animated preview: the creature turning once around (yaw), or one pass of an animation clip seen from a
+    /// fixed angle. The camera framing stays the same in every frame.
+    /// </summary>
+    static bool WriteGif(string path, CritterModel m, BuiltCritter b, string clipName, float? yaw, float? pitch, int size, float seconds, int fps, bool unlit, out string what)
+    {
+        var frames = new List<Color32[]>();
+        var tex = b.canvas?.pixels;
+        Renderer.Framing(b.mesh, out var center, out float radius);
+        if (clipName == null)
+        {
+            int n = Math.Max(8, (int)Math.Round(seconds * fps));
+            float startYaw = yaw ?? 0f, p = pitch ?? 15f;
+            for (int i = 0; i < n; i++)
+                frames.Add(Renderer.RenderFrame(b.mesh, tex, b.textureSize, new Renderer.View(null, startYaw + 360f * i / n, p), size, center, radius, unlit, true).px);
+            what = $"turntable, {n} frames";
+        }
+        else
+        {
+            var clip = m.clips.FirstOrDefault(c => string.Equals(c.name, clipName, StringComparison.OrdinalIgnoreCase));
+            if (clip == null)
+            {
+                Console.Error.WriteLine($"error: no clip named \"{clipName}\"" + (m.clips.Count > 0 ? $"; clips: {string.Join(", ", m.clips.Select(c => c.name))}" : "; this creature has no animation clips (recipes make none: animate in the app)"));
+                what = null; return false;
+            }
+            // poses can reach outside the rest pose: leave some room
+            radius *= 1.15f;
+            int n = Math.Max(2, (int)Math.Round(Math.Max(0.1f, clip.length) * fps));
+            var view = new Renderer.View(null, yaw ?? 35f, pitch ?? 15f);
+            for (int i = 0; i < n; i++)
+            {
+                float t = clip.loop ? clip.length * i / n : clip.length * i / (n - 1);
+                var posed = Poser.Pose(b.mesh, b.rig, b.weights, clip, t);
+                frames.Add(Renderer.RenderFrame(posed, tex, b.textureSize, view, size, center, radius, unlit, true).px);
+            }
+            what = $"clip {clip.name}, {n} frames";
+        }
+        File.WriteAllBytes(path, GifWriter.Encode(frames, size, size, Math.Max(2, (int)Math.Round(100f / fps))));
+        return true;
     }
 
     static void Report(CritterModel m, BuiltCritter b, MeshQuality q, long ms, List<string> warnings)

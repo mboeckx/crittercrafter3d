@@ -128,6 +128,8 @@ The builder works on its own too:
 Tools~/critter my-creature.json --draft        # quick build + six-view preview (a second or two)
 Tools~/critter my-creature.json                # full quality: .critter, .glb, .obj + .png, preview
 Tools~/critter some.critter --view 30 15       # render a saved creature from one angle
+Tools~/critter my-creature.json --preview gif  # an animated turntable GIF instead of the still preview
+Tools~/critter some.critter --gif-clip Idle    # a GIF of one of its animation clips
 ```
 
 It needs the .NET 8 SDK and fetches Unity's reference assemblies from NuGet on first use. The recipe format is

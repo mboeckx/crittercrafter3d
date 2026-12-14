@@ -178,6 +178,9 @@ mesh is only in the .glb and the app.
 ```
 Tools~/critter RECIPE.json|FILE.critter [--draft] [--quality Q] [--preview-only] [--view YAW PITCH]
                                        [--size N] [--unlit] [--out DIR]
+                                       [--preview png|gif|both] [--gif-clip NAME] [--gif-seconds S] [--gif-fps N]
 Tools~/critter --sample [--out DIR]     the built-in sample creature (a .critter to study or start from)
 ```
+`--preview gif` writes `<name>_preview.gif` instead of the PNG: one full turn of the creature (starting at `--view`'s
+yaw, at its pitch, default 15°), or with `--gif-clip NAME` one pass of that animation clip from a fixed angle.
 `--unlit` shows the paint without shading (useful to check colours against a reference palette).

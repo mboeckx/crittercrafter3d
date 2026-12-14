@@ -35,10 +35,7 @@ static class Renderer
     {
         int cols = Math.Min(columns, views.Count), rows = (views.Count + cols - 1) / cols;
         var sheet = new Image(cols * size, rows * size);
-        var b = mesh.ComputeBounds();
-        var center = b.center;
-        float radius = 1e-4f;
-        foreach (var v in mesh.vertices) radius = Math.Max(radius, (v - center).magnitude);
+        Framing(mesh, out var center, out float radius);
         for (int i = 0; i < views.Count; i++)
         {
             var cell = RenderView(mesh, tex, texSize, views[i], size, center, radius, unlit);
@@ -48,7 +45,19 @@ static class Renderer
         return sheet;
     }
 
-    static Image RenderView(MeshData mesh, Color[] tex, int texSize, View view, int size, Vector3 center, float radius, bool unlit)
+    /// <summary>The middle of the mesh and the radius of a sphere around it, so every angle fits the frame.</summary>
+    public static void Framing(MeshData mesh, out Vector3 center, out float radius)
+    {
+        center = mesh.ComputeBounds().center;
+        radius = 1e-4f;
+        foreach (var v in mesh.vertices) radius = Math.Max(radius, (v - center).magnitude);
+    }
+
+    /// <summary>One view with a fixed framing (for animation frames, where the mesh moves but the camera must not).</summary>
+    public static Image RenderFrame(MeshData mesh, Color[] tex, int texSize, View view, int size, Vector3 center, float radius, bool unlit, bool flatBackground) =>
+        RenderView(mesh, tex, texSize, view, size, center, radius, unlit, flatBackground);
+
+    static Image RenderView(MeshData mesh, Color[] tex, int texSize, View view, int size, Vector3 center, float radius, bool unlit, bool flatBackground = false)
     {
         const int ss = 2;
         int W = size * ss;
@@ -67,7 +76,7 @@ static class Renderer
         for (int y = 0; y < W; y++)
         {
             float t = y / (float)W;
-            var bg = new Color(0.86f - 0.1f * t, 0.86f - 0.1f * t, 0.84f - 0.1f * t);
+            var bg = flatBackground ? new Color(0.82f, 0.82f, 0.8f) : new Color(0.86f - 0.1f * t, 0.86f - 0.1f * t, 0.84f - 0.1f * t);
             for (int x = 0; x < W; x++) col[y * W + x] = bg;
         }
 

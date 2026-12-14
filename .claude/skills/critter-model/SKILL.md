@@ -104,9 +104,20 @@ in `--out`:
   the **Unity tool** (Export step → open .critter) to keep sculpting, re-rig, animate and paint by hand;
 - `<name>.glb`: skinned and rigged glTF for Blender, Godot, Unity (with a glTF importer), three.js;
 - `<name>.obj` + `.mtl` + `<name>.png`: static mesh and texture;
-- `<name>_preview.png`: the six-view sheet.
+- `<name>_preview.png`: the six-view sheet (or `<name>_preview.gif`, see below).
 
-Show the user the final preview image (send or attach it), list the files, and say briefly what you chose and
+**A GIF instead of (or as well as) the still image**, when the user asks for one or it suits the hand-over:
+```
+Tools~/critter Creatures~/frog/frog.json --preview gif     # a turntable (one full turn) instead of the sheet
+Tools~/critter Creatures~/frog/frog.json --preview both    # sheet and turntable
+Tools~/critter Creatures~/x/x.critter --gif-clip Idle --view 35 15 --preview-only   # play an animation clip
+```
+`--gif-seconds` (one turn, default 4), `--gif-fps` (default 15), `--size` (default 400) and `--view YAW PITCH`
+(turntable start angle and height, or the clip's camera) adjust it. Recipes make no clips, so `--gif-clip` is for
+`.critter` files animated in the app. Keep using the PNG sheet for your own checking while you iterate: to check a
+GIF, pull a few frames out with Pillow (`ImageSequence`) into one PNG and look at that.
+
+Show the user the final preview image or GIF (send or attach it), list the files, and say briefly what you chose and
 what is approximate (for example "the ears are simplified to leaves" or "the scales are painted, not modelled").
 Offer the obvious next steps: adjustments, a storybook (watercolour + ink) look, a low-poly / N64 version.
 
