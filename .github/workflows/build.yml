@@ -67,6 +67,23 @@ jobs:
           pip install --quiet numpy pillow
           python3 "Tools~/check_glb.py" "$RUNNER_TEMP/test-out/critter.glb" "$RUNNER_TEMP/test-out/critter-glb.png"
 
+      - name: Build the example recipes with the command-line builder
+        # The critter-model skill (.claude/skills) relies on Tools~/critter; keep its examples building and their
+        # .critter output reading back unchanged.
+        run: |
+          for r in .claude/skills/critter-model/examples/*.json; do
+            n=$(basename "$r" .json)
+            UNITY_LIB="$UNITY_LIB" "Tools~/critter" "$r" --draft --preview both --gif-seconds 1 --out "$RUNNER_TEMP/test-out/recipes/$n" | tee "$RUNNER_TEMP/recipe.log"
+            if grep -q '^warning' "$RUNNER_TEMP/recipe.log"; then echo "::error::$r builds with warnings"; exit 1; fi
+            c=$(ls "$RUNNER_TEMP/test-out/recipes/$n"/*.critter)
+            UNITY_LIB="$UNITY_LIB" "Tools~/critter" "$c" --draft --out "$RUNNER_TEMP/test-out/recipes/$n/again"
+            cmp "$c" "$RUNNER_TEMP/test-out/recipes/$n/again/$(basename "$c")"
+            python3 "Tools~/check_glb.py" "$RUNNER_TEMP/test-out/recipes/$n"/*.glb "$RUNNER_TEMP/test-out/recipes/$n/glb.png"
+            python3 -c "import sys; from PIL import Image; im = Image.open(sys.argv[1]); assert im.n_frames > 1, 'gif has one frame'; print(sys.argv[1], im.n_frames, 'frames')" "$RUNNER_TEMP/test-out/recipes/$n"/*_preview.gif
+          done
+          # an animation clip as a GIF, from the sample's Idle clip
+          UNITY_LIB="$UNITY_LIB" "Tools~/critter" --sample --draft --gif-clip Idle --preview-only --out "$RUNNER_TEMP/test-out/recipes/sample"
+
       - uses: actions/upload-artifact@v4
         with:
           name: test-output
