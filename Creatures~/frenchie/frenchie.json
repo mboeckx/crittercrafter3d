@@ -1,0 +1,42 @@
+{
+  "_about": "Sitting fawn French bulldog, stylised toy version of a reference photo. ~1 unit tall incl. ears, facing +Z.",
+  "name": "Frenchie",
+  "parts": [
+    { "name": "Haunch", "shape": "Sphere", "pos": [0, 0.19, -0.13], "scale": [0.4, 0.32, 0.38], "color": "#b97a4e", "role": "Body" },
+    { "name": "Chest", "shape": "Egg", "pos": [0, 0.4, 0.0], "rot": [12, 0, 0], "scale": [0.36, 0.4, 0.32], "taper": 0.25, "color": "#b97a4e", "k": 0.12, "role": "Body" },
+    { "name": "Neck", "shape": "Sphere", "pos": [0, 0.54, 0.06], "scale": [0.3, 0.2, 0.26], "color": "#b97a4e", "k": 0.1, "role": "Neck" },
+    { "name": "Head", "shape": "Sphere", "pos": [0, 0.67, 0.1], "scale": [0.46, 0.3, 0.34], "color": "#b97a4e", "k": 0.08, "role": "Head" },
+    { "name": "Cheek", "shape": "Sphere", "pos": [0.1, 0.62, 0.17], "scale": [0.18, 0.16, 0.18], "color": "#b97a4e", "k": 0.06, "mirror": true, "role": "Cheek" },
+    { "name": "Muzzle", "shape": "Sphere", "pos": [0, 0.6, 0.25], "scale": [0.24, 0.15, 0.13], "color": "#3d2a22", "k": 0.04, "role": "Nose" },
+    { "name": "Flew", "shape": "Sphere", "pos": [0.055, 0.575, 0.27], "scale": [0.12, 0.1, 0.09], "color": "#3d2a22", "k": 0.025, "mirror": true, "role": "Mouth" },
+    { "name": "Nose", "shape": "Sphere", "pos": [0, 0.645, 0.31], "scale": [0.09, 0.05, 0.05], "color": "#1e1614", "k": 0.015, "role": "Nose" },
+    { "name": "Nostril", "shape": "Sphere", "pos": [0.024, 0.645, 0.335], "scale": [0.022, 0.018, 0.03], "blend": "subtract", "k": 0.004, "cut": ["Nose"], "mirror": true },
+    { "name": "Brow", "shape": "Sphere", "pos": [0.08, 0.76, 0.2], "scale": [0.12, 0.06, 0.08], "color": "#b97a4e", "k": 0.04, "mirror": true, "role": "Brow" },
+
+    { "name": "Ear", "shape": "Egg", "pos": [0.14, 0.87, 0.06], "rot": [-8, 0, -22], "scale": [0.15, 0.29, 0.045], "taper": 0.1, "color": "#a86c44", "k": 0.04, "mirror": true, "role": "Ear" },
+    { "name": "Inner Ear", "shape": "Egg", "pos": [0.145, 0.885, 0.078], "rot": [-8, 0, -22], "scale": [0.1, 0.22, 0.02], "taper": 0.1, "color": "#4a3028", "blend": "hard", "mirror": true, "role": "Ear" },
+
+    { "name": "Front Leg", "spline": [[0, 0, 0, 0.055], [0, -0.17, 0.01, 0.045], [0, -0.3, 0.02, 0.04]], "pos": [0.09, 0.34, 0.13], "color": "#b97a4e", "k": 0.03, "mirror": true, "role": "Leg" },
+    { "name": "Front Paw", "shape": "Sphere", "pos": [0.085, 0.03, 0.18], "scale": [0.09, 0.06, 0.11], "color": "#c48a5e", "k": 0.02, "mirror": true, "role": "Foot" },
+    { "name": "Thigh", "shape": "Sphere", "pos": [0.19, 0.16, -0.11], "scale": [0.14, 0.24, 0.26], "rot": [-25, 0, 0], "color": "#b97a4e", "k": 0.04, "mirror": true, "role": "Leg" },
+    { "name": "Shin", "spline": [[0, 0, 0, 0.045], [0, -0.06, -0.11, 0.04]], "pos": [0.2, 0.12, 0.0], "color": "#b97a4e", "k": 0.03, "mirror": true, "role": "Leg" },
+    { "name": "Hock", "spline": [[0, 0, 0, 0.038], [0, -0.025, 0.13, 0.036]], "pos": [0.2, 0.06, -0.11], "color": "#b97a4e", "k": 0.03, "mirror": true, "role": "Leg" },
+    { "name": "Hind Paw", "shape": "Sphere", "pos": [0.21, 0.03, 0.04], "scale": [0.09, 0.06, 0.13], "color": "#c48a5e", "k": 0.02, "mirror": true, "role": "Foot" },
+    { "name": "Tail", "shape": "Sphere", "pos": [0, 0.1, -0.31], "scale": [0.07, 0.06, 0.07], "color": "#b97a4e", "k": 0.03, "role": "Tail" },
+
+    { "name": "Collar", "shape": "Torus", "pos": [0, 0.53, 0.06], "rot": [-15, 0, 0], "scale": [0.34, 0.05, 0.32], "thickness": 0.1, "color": "#2a1e1a", "blend": "hard", "role": "Accessory" },
+    { "name": "Ring", "shape": "Torus", "pos": [0, 0.48, 0.2], "rot": [80, 0, 0], "scale": [0.05, 0.05, 0.05], "thickness": 0.1, "color": "#c8c8cc", "blend": "hard", "role": "Accessory" },
+    { "name": "Tag", "shape": "Cube", "pos": [0, 0.44, 0.2], "rot": [-10, 0, 45], "scale": [0.05, 0.05, 0.012], "roundness": 0.2, "color": "#eef0f2", "blend": "hard", "role": "Accessory" }
+  ],
+  "eyes": [
+    { "name": "Eye", "pos": [0.09, 0.71, 0.24], "facing": [0.35, 0.05, 0.94], "size": 0.075, "style": "Round", "sclera": "#d8ccc4", "iris": "#2a1a12", "irisSize": 0.92, "pupilSize": 0.6, "lidOpen": 60, "mirror": true }
+  ],
+  "paint": [
+    { "on": "Chest", "at": [0, 0.47, 0.2], "radius": 0.04, "color": "#efe6dc", "facing": [0, 0, 1] },
+    { "on": "Head", "at": [0, 0.8, 0.22], "radius": 0.025, "color": "#6a4632", "facing": [0, 0.3, 1] },
+    { "on": "Head", "at": [0.035, 0.81, 0.21], "radius": 0.02, "color": "#6a4632", "facing": [0, 0.3, 1], "mirror": true },
+    { "on": "Head", "at": [0.09, 0.69, 0.24], "radius": 0.05, "color": "#7a5038", "facing": [0.3, 0, 1], "mirror": true, "hardness": 0.3, "opacity": 0.6 },
+    { "on": "Front Paw", "at": [0.085, 0.02, 0.24], "radius": 0.02, "color": "#1e1614", "mirror": true, "facing": [0, 0, 1] },
+    { "on": "Hind Paw", "at": [0.21, 0.02, 0.11], "radius": 0.02, "color": "#1e1614", "mirror": true, "facing": [0, 0, 1] }
+  ]
+}
